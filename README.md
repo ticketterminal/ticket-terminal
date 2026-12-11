@@ -8,6 +8,8 @@
 
 [Website](https://ticketterminal.dev) · [Clone and run locally](#clone-and-run-locally) · [Releases](https://github.com/ticketterminal/ticket-terminal/releases)
 
+Built by Seurat Labs · [Discussions](https://github.com/ticketterminal/ticket-terminal/discussions) · [Issues](https://github.com/ticketterminal/ticket-terminal/issues) · [support@ticketterminal.dev](mailto:support@ticketterminal.dev)
+
 *Your ticket board, wired directly into the coding agents doing the work.*
 
 Ticket Terminal is a Jira/Notion synced local ticket board where every ticket has a **real embedded terminal**: an
