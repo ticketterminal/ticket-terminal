@@ -18,8 +18,8 @@ commands, and leave a permanent transcript behind. Underneath the board sits a *
 that you and your agents both read and write.
 
 <p align="center">
-  <img src="docs/assets/ticket-terminal-demo.gif" alt="Ticket Terminal walkthrough: a Jira ticket launches a local Codex session, preserves the agent trail, and produces a manager-ready brief" width="100%">
-  <br><sub>Current app mechanics with safe sample data: open a ticket, launch its agent session, and inspect the agent trail.</sub>
+  <a href="https://ticketterminal.dev/one-ticket/"><img src="https://ticketterminal.dev/one-ticket/ticket-terminal-one-ticket-poster.jpg" alt="Watch Ticket Terminal open an agent session, show per-ticket cost, and trace a decision in the memory graph" width="100%"></a>
+  <br><a href="https://ticketterminal.dev/one-ticket/">Watch the 24-second demo</a>
 </p>
 
 ## Clone and run locally
