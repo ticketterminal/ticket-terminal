@@ -417,13 +417,50 @@
   /* ---- memory graph view ---- */
   .memorycontrols{display:flex;gap:12px;margin-bottom:12px;align-items:center;flex-wrap:wrap;}
   .memorycontrols .controlgroup{display:flex;gap:6px;align-items:center;}
+  .memorycontrols .controlgroup[hidden]{display:none;}
+  .memorycontrols .memorysearchgroup{flex:1 1 320px;}
   .memorycontrols .controllabel{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink-muted);font-weight:600;}
   .memorycontrols .typefilter{font-size:11px;padding:4px 8px;border:1px dashed var(--line);border-radius:3px;background:transparent;color:inherit;cursor:pointer;}
   .memorycontrols .typefilter.active{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);}
+  .memorysearch{width:min(520px,100%);min-width:240px;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink);font:13px "Public Sans",sans-serif;}
+  .memorysearch:focus{outline:2px solid color-mix(in srgb,var(--accent) 45%,transparent);outline-offset:1px;border-color:var(--accent);}
+  .memorysearchresult{white-space:nowrap;font:11px "IBM Plex Mono",monospace;color:var(--ink-muted);}
+  .memoryviewtoggle{padding:2px;border:1px solid var(--line);border-radius:4px;background:var(--surface);}
+  .memoryviewtoggle .typefilter{border:0;border-radius:2px;padding:5px 10px;}
+  .memorytimelinefilter select,.memorytimelinedays{height:28px;border:1px solid var(--line);border-radius:4px;background:var(--surface);color:var(--ink);font:11px "IBM Plex Mono",monospace;}
+  .memorytimelinefilter select{padding:0 24px 0 7px;}
+  .memorytimelinedays{width:68px;padding:0 6px;}
+  .memorytimelinedays[hidden]{display:none;}
   .memorycontrols .spacingslider{width:130px;accent-color:var(--accent);}
   .memorywrap{display:flex;gap:16px;height:min(72vh,720px);margin-top:12px;}
   .memorycanvas{flex:1 1 auto;min-width:0;border:1px solid var(--line);border-radius:6px;background:var(--surface);}
   .memorypanel{flex:0 0 340px;border:1px solid var(--line);border-radius:6px;background:var(--surface);padding:14px;overflow-y:auto;display:flex;flex-direction:column;gap:10px;}
+  .memorycanvas.timeline-mode{position:relative;overflow:hidden;}
+  .memorytimeline{position:relative;z-index:1;width:100%;height:100%;overflow:auto;background:linear-gradient(180deg,color-mix(in srgb,var(--surface-2) 60%,transparent),var(--surface));}
+  .memorytimeline-stage{position:relative;min-height:100%;}
+  .memorytimeline-lines{position:absolute;inset:0;z-index:0;overflow:visible;pointer-events:none;}
+  .memorytimeline-axis{stroke:var(--ink-muted);stroke-width:3;opacity:.28;}
+  .memorytimeline-tick{stroke:var(--ink-muted);stroke-width:1;opacity:.55;}
+  .memorytimeline-tick.today{stroke:var(--accent);stroke-width:2;opacity:.9;}
+  .memorytimeline-link{fill:none;stroke:color-mix(in srgb,var(--accent) 55%,var(--line));stroke-width:1.5;opacity:.78;}
+  .memorytimeline-overlay{position:absolute;z-index:4;inset:0;overflow:hidden;pointer-events:none;}
+  .memorytimeline-overlay::after{content:"";position:absolute;z-index:-1;top:0;left:0;right:0;height:185px;background:linear-gradient(180deg,var(--surface) 0%,color-mix(in srgb,var(--surface) 88%,transparent) 72%,transparent 100%);opacity:.86;}
+  .memorytimeline-overlay-lines{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;}
+  .memorytimeline-object{position:absolute;z-index:2;transform:translate(-50%,-50%);width:170px;min-height:44px;padding:7px 10px;border:1px solid #B07AA1;border-radius:6px;background:var(--surface);color:var(--ink);font:600 11px/1.25 "IBM Plex Mono",monospace;text-transform:capitalize;box-shadow:var(--shadow);cursor:pointer;}
+  .memorytimeline-overlay .memorytimeline-object{pointer-events:auto;}
+  .memorytimeline-object::before{content:"MAIN OBJECT";display:block;margin-bottom:3px;color:#B07AA1;font-size:8px;letter-spacing:.08em;}
+  .memorytimeline-object:hover{border-color:var(--accent);}
+  .memorytimeline-month{position:absolute;z-index:1;transform:translateX(-50%);white-space:nowrap;color:var(--ink-muted);font:10px "IBM Plex Mono",monospace;opacity:.72;}
+  .memorytimeline-month.today{color:var(--accent);font-weight:600;opacity:1;}
+  .memorytimeline-marker{position:absolute;z-index:2;width:12px;height:12px;transform:translate(-50%,-50%);border:2px solid var(--surface);border-radius:50%;box-shadow:0 0 0 1px var(--line),0 0 9px color-mix(in srgb,var(--accent) 55%,transparent);}
+  .memorytimeline-memory{position:absolute;z-index:2;transform:translateX(-50%);width:128px;min-height:50px;padding:5px 7px;text-align:left;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:4px;background:var(--surface);color:var(--ink);box-shadow:var(--shadow);cursor:pointer;}
+  .memorytimeline-memory:hover,.memorytimeline-memory.selected{border-color:var(--accent);box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 22%,transparent);}
+  .memorytimeline-date{display:block;margin-bottom:3px;color:var(--ink-muted);font:9px "IBM Plex Mono",monospace;text-transform:uppercase;}
+  .memorytimeline-name{display:-webkit-box;overflow:hidden;-webkit-box-orient:vertical;-webkit-line-clamp:2;font:600 10px/1.25 "IBM Plex Mono",monospace;text-transform:capitalize;}
+  .memoryticketlinks{display:flex;gap:5px;flex-wrap:wrap;align-items:center;}
+  .memoryticketlinks.compact{margin-top:5px;}
+  .memoryticketlink{display:inline-flex;align-items:center;width:max-content;padding:2px 6px;border:1px solid color-mix(in srgb,var(--accent) 65%,var(--line));border-radius:100px;background:color-mix(in srgb,var(--accent) 10%,transparent);color:var(--accent);font:600 9px "IBM Plex Mono",monospace;text-decoration:none;}
+  .memoryticketlink:hover{background:color-mix(in srgb,var(--accent) 20%,transparent);}
   /* "Expanded" flips the layout: the panel becomes the primary, full-width/height view and
      the node-overview graph drops to a shorter strip below it — a node's own diagram/text
      needs real room to read, while the overview graph is secondary once you're focused on one
@@ -435,6 +472,9 @@
   .memorywrap.expanded .memorydiagram{max-height:min(60vh,640px);}
   .memorywrap.expanded .memoryedit{min-height:380px;}
   .memorywrap.expanded .memoryreadview{max-height:none;}
+  .memoryexpandexit{display:none;position:sticky;top:8px;z-index:8;align-self:flex-end;padding:7px 11px;border:1px solid var(--accent);border-radius:4px;background:var(--accent);color:var(--accent-ink);font:700 11px "IBM Plex Mono",monospace;box-shadow:var(--shadow);cursor:pointer;}
+  .memorywrap.expanded .memoryexpandexit{display:inline-flex;align-items:center;}
+  .memoryexpandexit:hover{filter:brightness(1.08);}
   .panelsectionhead{display:flex;align-items:center;justify-content:space-between;margin-top:4px;}
   .panelminorbtn{font-size:11px;padding:3px 8px;border:1px dashed var(--line);border-radius:3px;background:transparent;color:var(--ink-muted);cursor:pointer;}
   .memorydiagram, .categorydiagram{border:1px solid var(--line);border-radius:4px;background:var(--surface-2);padding:8px;overflow:auto;display:flex;align-items:center;justify-content:center;}
@@ -463,6 +503,13 @@
   .memorysavemsg{font-size:11.5px;color:var(--ink-muted);}
   .memchip{cursor:pointer;background:none;border:1px dashed var(--line);color:inherit;font:inherit;}
   .memchip:hover{border-color:var(--accent);color:var(--accent);}
+
+  @media (max-width:800px){
+    .memorywrap{flex-direction:column;height:auto;min-height:75vh;}
+    .memorycanvas{flex:0 0 62vh;min-height:420px;}
+    .memorypanel{flex:0 0 auto;width:auto;min-height:220px;max-height:60vh;}
+    .memorycontrols .memorysearchgroup{flex-basis:100%;}
+  }
 
   @media (prefers-reduced-motion:no-preference){ .card{transition:box-shadow .15s ease;} }
 
@@ -726,3 +773,49 @@
 .helpdialog::backdrop{background:rgba(0,0,0,.55);}
 .helpnav{display:flex;align-items:center;gap:10px;}
 .helpcount{flex:1;text-align:center;color:var(--ink-muted);font-size:12.5px;font-variant-numeric:tabular-nums;}
+
+/* Board-level agent: compact while closed, terminal-sized when opened. */
+.workspaceagent{border-color:#315363;background:linear-gradient(135deg,rgba(24,55,68,.7),rgba(13,30,40,.96));}
+.workspaceagent>summary{align-items:center;}
+.workspaceagent-summary{color:var(--ink-muted);font:500 12px/1.35 "Public Sans",sans-serif;margin-left:12px;text-transform:none;letter-spacing:0;}
+.workspaceagent-body{padding:12px 14px 14px;border-top:1px solid var(--line);}
+.workspaceagent-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;}
+.workspaceagent-toolbar .active{color:var(--accent);border-color:var(--accent);box-shadow:0 0 0 1px rgba(240,183,65,.16) inset;}
+.workspaceagent-primary{color:#10212b!important;background:var(--accent)!important;border-color:var(--accent)!important;font-weight:700;}
+.workspaceagent-optin{display:flex;align-items:center;gap:7px;margin-left:auto;color:var(--ink);font-size:12px;cursor:pointer;}
+.workspaceagent-optin input{accent-color:var(--accent);}
+.workspaceagent-privacy{margin:8px 0;color:var(--ink-muted);font-size:12px;}
+.workspaceagent-stats{display:flex;align-items:center;flex-wrap:wrap;gap:12px;min-height:32px;margin:8px 0;padding:7px 10px;border:1px solid var(--line);border-radius:7px;background:rgba(8,24,33,.72);font:12px/1.4 "IBM Plex Mono",monospace;}
+.workspaceagent-muted{color:var(--ink-muted);}
+.workspaceagent-memorychips{display:flex;flex-wrap:wrap;gap:5px;}
+.workspaceagent-chat{min-height:210px;}
+.workspaceagent-chat .agentterminal{min-height:420px;}
+.workspaceagent-chat .termhost{min-height:420px;height:52vh;}
+.workspaceagent-chat .agenttrail{height:52vh;}
+.workspaceagent-proposal{display:grid;grid-template-columns:minmax(220px,1fr) minmax(320px,2fr) auto;gap:8px;align-items:start;padding:10px;margin:9px 0;border:1px solid rgba(240,183,65,.55);border-radius:8px;background:rgba(52,42,18,.42);}
+.workspaceagent-proposal[hidden]{display:none;}
+.workspaceagent-kicker{grid-column:1/-1;color:var(--accent);font:600 11px/1.2 "IBM Plex Mono",monospace;text-transform:uppercase;letter-spacing:.06em;}
+.workspaceagent-proposal input,.workspaceagent-proposal textarea,.workspaceagent-proposal select{width:100%;box-sizing:border-box;background:#0d1b24;color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:8px;font:13px/1.4 "Public Sans",sans-serif;}
+.workspaceagent-proposalactions{display:flex;gap:7px;align-items:center;}
+.workspaceagent-proposal-created{display:block;color:#9ee2b8;}
+.workspaceagent-history{padding:10px;margin:8px 0;border:1px solid var(--line);border-radius:6px;}
+.workspaceagent-history h3{margin:0 auto 0 0;font-size:14px;}
+.workspaceagent-historylist{display:flex;flex-wrap:wrap;gap:6px;max-height:160px;overflow:auto;margin-top:8px;}
+.workspaceagent-historylist [aria-pressed="true"]{border-color:var(--accent);color:var(--accent);}
+.workspaceagent-historyentry{display:flex;gap:3px;align-items:center;max-width:100%;}
+.workspaceagent-historyentry > :first-child{min-width:0;overflow-wrap:anywhere;}
+.workspaceagent-historyaction{padding:3px 7px;flex-shrink:0;}
+.workspaceagent-delete:hover{color:#ff8d8d;}
+.workspaceagent-history [role="status"]{margin:6px 0 0;font-size:12px;}
+.workspaceagent-history [role="status"]:empty{display:none;}
+.workspaceagent-promotionsteps{display:grid;grid-template-columns:repeat(4,minmax(130px,1fr));gap:7px;grid-column:1/-1;}
+.workspaceagent-promotionstep{padding:8px;border:1px solid var(--line);border-radius:5px;color:var(--ink-muted);font:11px/1.35 "IBM Plex Mono",monospace;}
+.workspaceagent-promotionstep.active{color:var(--accent);border-color:var(--accent);background:rgba(240,183,65,.08);}
+.workspaceagent-promotionstep.done{color:#9ee2b8;border-color:rgba(89,161,79,.55);}
+.workspaceagent-promotiondetail{grid-column:1/-1;white-space:pre-wrap;max-height:160px;overflow:auto;padding:8px;background:rgba(8,24,33,.55);border-radius:5px;color:var(--ink);font-size:12px;}
+.workspaceagent-promotiondetail.error{color:#ff8d8d;border:1px solid rgba(225,87,89,.6);}
+@media (max-width:900px){
+  .workspaceagent-optin{margin-left:0;width:100%;}
+  .workspaceagent-proposal{grid-template-columns:1fr;}
+  .workspaceagent-promotionsteps{grid-template-columns:1fr 1fr;}
+}

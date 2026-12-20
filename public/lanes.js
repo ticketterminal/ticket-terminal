@@ -475,7 +475,7 @@ export function renderTickets(allDocs, dbRef){
   state.costBadgeEls = []; // every renderTicketRow() call below re-registers whatever it mounts
   state.memoryBadgeEls = [];
   state.agentActivityEls = [];
-  state.categories.forEach(cat => {
+  if (state.viewMode === "grouped") state.categories.forEach(cat => {
     const forCat = allDocs.filter(d => {
       const data = d.data() || {};
       return Array.isArray(data.categories) && data.categories.includes(cat.id) && !isDone(d) && passesFilters(d);
@@ -485,7 +485,7 @@ export function renderTickets(allDocs, dbRef){
     applyScrollCap(body, 10);
     laneCounts[cat.id].textContent = forCat.length + (forCat.length === 1 ? " ticket" : " tickets");
   });
-  if (uncategorizedLane){
+  if (state.viewMode === "grouped" && uncategorizedLane){
     const loose = allDocs.filter(d => {
       const data = d.data() || {};
       return !(Array.isArray(data.categories) && data.categories.length) && !isDone(d) && passesFilters(d);
@@ -502,8 +502,11 @@ export function renderTickets(allDocs, dbRef){
   }
   renderFilterOptions();
   renderSprintOptions();
-  renderFlatList();
-  renderStatusBoard();
+  if (state.viewMode === "flat") renderFlatList();
+  else allTicketsListEl.replaceChildren();
+  if (state.viewMode === "status") renderStatusBoard();
+  else statusBoardEl.replaceChildren();
+  if (state.viewMode !== "grouped") Object.values(laneTicketLists).forEach(list => list.replaceChildren());
   // The workflow repeats every ticket in a fourth layout and can be large.
   // Build it only while selected; setViewMode() already re-renders when the
   // user switches views, so this does not change the interaction.

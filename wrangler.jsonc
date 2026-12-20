@@ -12,13 +12,26 @@
     "run_worker_first": [
       "/go/reddit-agents/*",
       "/go/reddit-jira/*",
-      "/api/campaign-stats"
+      "/api/campaign-stats",
+      "/api/jira-demand-leads"
     ]
   },
   "analytics_engine_datasets": [
     {
       "binding": "CAMPAIGN_CLICKS",
       "dataset": "ticket_terminal_campaign_clicks"
+    }
+  ],
+  "send_email": [
+    {
+      "name": "JIRA_LEAD_EMAIL",
+      "allowed_sender_addresses": ["lead-alerts@alerts.ticketterminal.dev"]
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "JIRA_DEMAND_LEADS",
+      "id": "92095c7f12414dc2a89a5c8328fd1303"
     }
   ],
   "analytics": {

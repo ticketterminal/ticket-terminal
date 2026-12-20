@@ -4,7 +4,7 @@
 <link rel="apple-touch-icon" href="/static/assets/apple-touch-icon.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cabin:wght@600;700&family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css">
-<link rel="stylesheet" href="/static/styles.css">
+<link rel="stylesheet" href="/static/styles.css?v=workspace-agent-7">
 
 <div class="wrap">
   <div class="gridview" id="gridview">
@@ -36,11 +36,46 @@
       </span>
       <button type="button" class="refreshbtn" id="refreshBtn">⟳ Refresh</button>
       <span class="refreshtime" id="refreshTime">loading…</span>
-      <button type="button" class="refreshbtn" id="memoryGraphBtn" style="margin-left:auto;" title="The shared knowledge base — markdown notes any agent session can read and write">🕸 Memory graph</button>
+      <button type="button" class="refreshbtn" id="memoryGraphBtn" style="margin-left:auto;" title="The version-controlled memory repository — the shared knowledge source of truth">🕸 Memory graph</button>
       <button type="button" class="refreshbtn" id="insightsBtn" title="Cost, model, and caching breakdown across every Claude/Codex session">📊 Insights</button>
       <button type="button" class="refreshbtn" id="settingsBtn">⚙ Settings</button>
       <button type="button" class="refreshbtn" id="helpBtn" title="A few pointers from Casey, the stationmaster">❓ Help</button>
     </div>
+
+    <details class="sectiondetails workspaceagent" id="workspaceAgent">
+      <summary class="sectionhead">
+        <span>Workspace agent</span>
+        <span class="workspaceagent-summary">Plan across tickets, explore the memory source, or begin work before a ticket exists</span>
+      </summary>
+      <div class="workspaceagent-body">
+        <div class="workspaceagent-toolbar" id="workspaceAgentControls">
+          <button type="button" class="refreshbtn" data-provider="claude">New Claude session</button>
+          <button type="button" class="refreshbtn" data-provider="codex">New Codex session</button>
+          <button type="button" class="refreshbtn" id="workspaceAgentSave" disabled>Save session</button>
+          <button type="button" class="refreshbtn" id="workspaceAgentStop">Stop session</button>
+          <button type="button" class="refreshbtn" id="workspaceAgentRecover" disabled title="Restart the selected terminal and resume its saved conversation">Recover session</button>
+          <label class="workspaceagent-optin">
+            <input type="checkbox" id="workspaceAgentShareTickets">
+            Share current filtered ticket set when opening
+          </label>
+          <button type="button" class="refreshbtn" id="workspaceAgentSendTickets">Send current ticket set</button>
+        </div>
+        <p class="workspaceagent-privacy">Ticket access is opt-in. The agent always uses its own chat history and may consult the configured version-controlled memory source.</p>
+        <div class="workspaceagent-stats" id="workspaceAgentStats" aria-live="polite">Open a Claude or Codex workspace chat to see cost and memory access.</div>
+        <section class="workspaceagent-history" aria-labelledby="workspaceAgentHistoryTitle">
+          <div class="workspaceagent-toolbar">
+            <h3 id="workspaceAgentHistoryTitle">Session history</h3>
+            <button type="button" class="refreshbtn workspaceagent-primary" id="workspaceAgentCreateTicket" disabled>+ Create ticket</button>
+          </div>
+          <div class="workspaceagent-historylist" id="workspaceAgentHistory"></div>
+          <p class="workspaceagent-muted" id="workspaceAgentStatus" role="status"></p>
+          <div class="workspaceagent-proposal" id="workspaceAgentProposal" aria-live="polite" hidden></div>
+        </section>
+        <div class="workspaceagent-chat" id="workspaceAgentChat">
+          <div class="empty-state">Start a new session or select one from history.</div>
+        </div>
+      </div>
+    </details>
 
     <details class="sectiondetails" id="ticketsSection" open>
       <summary class="sectionhead">
@@ -286,5 +321,5 @@
 <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
-<script src="/static/terminal.js"></script>
-<script type="module" src="/static/board.js"></script>
+<script src="/static/terminal.js?v=terminal-responsiveness"></script>
+<script type="module" src="/static/board.js?v=terminal-responsiveness"></script>

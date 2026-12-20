@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Durable Agent Workflows — $1 founding edition</title>
+  <meta name="description" content="A practical, 45-minute field guide to reducing repeated context, wasted agent runs, and review time across Jira or Notion, Claude, and Codex.">
+  <meta property="og:title" content="Durable Agent Workflows — $1 founding edition">
+  <meta property="og:description" content="Stop paying coding agents to relearn the same system. Carry forward the useful context, evidence, and memory that matter.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://ticketterminal.dev/course/">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Big+Shoulders:wght@600;700;800&family=Public+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+  <style>
+    :root{
+      --night:#0d1b24;--panel:#142832;--panel-2:#1b3540;--ink:#e4edef;--muted:#9bafb6;
+      --line:#2b4855;--gold:#d9a54f;--green:#64c596;--paper:#eef1f3;--paper-ink:#142430;
+      --shadow:0 20px 60px rgba(0,0,0,.28);
+    }
+    *{box-sizing:border-box}
+    html{scroll-behavior:smooth;background:var(--night)}
+    body{margin:0;background:var(--night);color:var(--ink);font-family:"Public Sans",sans-serif;line-height:1.6}
+    a{color:inherit}
+    .wrap{width:min(1120px,calc(100% - 40px));margin:0 auto}
+    .mono{font-family:"IBM Plex Mono",monospace}
+    .nav{border-bottom:1px solid var(--line);background:rgba(13,27,36,.92);position:sticky;top:0;z-index:20;backdrop-filter:blur(12px)}
+    .navin{height:68px;display:flex;align-items:center;justify-content:space-between;gap:20px}
+    .brand{text-decoration:none;font-family:"Big Shoulders",sans-serif;font-size:22px;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+    .brand span{color:var(--gold)}
+    .navlinks{display:flex;align-items:center;gap:22px;color:var(--muted);font-size:13px}
+    .navlinks a{text-decoration:none}.navlinks a:hover{color:var(--ink)}
+    .button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border-radius:999px;padding:11px 19px;text-decoration:none;font-size:14px;font-weight:700;border:1px solid var(--line);background:transparent;transition:.15s ease}
+    .button:hover{border-color:var(--gold);transform:translateY(-1px)}
+    .button.primary{background:var(--gold);border-color:var(--gold);color:#10202a}
+    .button.primary:hover{filter:brightness(1.06)}
+    .hero{padding:88px 0 74px;position:relative;overflow:hidden}
+    .hero:before{content:"";position:absolute;inset:-30% -10% auto 45%;height:620px;background:radial-gradient(circle,rgba(217,165,79,.17),transparent 64%);pointer-events:none}
+    .hero-grid{display:grid;grid-template-columns:1.08fr .92fr;gap:64px;align-items:center;position:relative}
+    .eyebrow{color:var(--gold);font-size:11px;letter-spacing:.14em;text-transform:uppercase;font-weight:600}
+    h1,h2,h3{font-family:"Big Shoulders",sans-serif;margin:0;text-wrap:balance}
+    h1{font-size:clamp(48px,7.6vw,86px);line-height:.93;text-transform:uppercase;letter-spacing:.01em;margin-top:18px}
+    .lede{font-size:18px;color:var(--muted);max-width:640px;margin:24px 0 0}
+    .hero-actions{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:30px}
+    .micro{font-size:11px;color:var(--muted)}
+    .terminal{background:#09151d;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);overflow:hidden;transform:rotate(1.2deg)}
+    .termbar{display:flex;align-items:center;gap:7px;padding:13px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+    .dot{width:8px;height:8px;border-radius:50%;background:#425c67}.dot:nth-child(2){background:var(--gold)}.dot:nth-child(3){background:var(--green)}
+    .termname{margin-left:auto;color:var(--muted);font-size:10px}
+    .termbody{padding:22px;font:13px/1.8 "IBM Plex Mono",monospace;min-height:330px}
+    .prompt{color:var(--gold)}.ok{color:var(--green)}.dim{color:#75909a}.rule{display:block;border-left:2px solid var(--gold);padding-left:12px;margin:10px 0}
+    .proof{border-block:1px solid var(--line);background:var(--panel)}
+    .proof-grid{display:grid;grid-template-columns:repeat(4,1fr)}
+    .proof-item{padding:24px;border-left:1px solid var(--line)}.proof-item:first-child{border-left:0}
+    .proof-item strong{display:block;color:var(--ink);font-size:13px}.proof-item span{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+    section{padding:84px 0}
+    .section-head{max-width:720px;margin-bottom:38px}.section-head h2{font-size:clamp(38px,5vw,58px);line-height:1;text-transform:uppercase;margin-top:12px}.section-head p{color:var(--muted);margin:16px 0 0}
+    .module-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+    .module{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:26px;min-height:225px}
+    .module-num{color:var(--gold);font-size:11px}.module h3{font:700 24px/1.1 "Big Shoulders",sans-serif;text-transform:uppercase;margin-top:18px}.module p{color:var(--muted);font-size:14px;margin:12px 0 0}.module .output{border-top:1px dashed var(--line);margin-top:18px;padding-top:14px;color:var(--green);font-size:12px}
+    .artifact-section{background:var(--paper);color:var(--paper-ink)}
+    .artifact-section .eyebrow{color:#8a5c24}.artifact-section .section-head p{color:#5b6b74}
+    .artifacts{display:grid;grid-template-columns:1.2fr .8fr;gap:22px}
+    .sheet{background:white;border:1px solid #c7d0d4;border-radius:8px;padding:28px;box-shadow:0 12px 35px rgba(20,36,48,.08)}
+    .sheet h3{font-size:26px;text-transform:uppercase}.sheet ul{padding-left:20px;margin:18px 0 0;color:#4d6069}.sheet li+li{margin-top:10px}
+    .price-panel{background:var(--night);color:var(--ink);border-radius:8px;padding:30px;display:flex;flex-direction:column;justify-content:space-between}
+    .price{font:800 76px/1 "Big Shoulders",sans-serif;color:var(--gold)}
+    .price-note{color:var(--muted);font-size:13px;margin-top:8px}.price-panel .button{width:100%;margin-top:28px}
+    .companion{display:grid;grid-template-columns:.85fr 1.15fr;gap:42px;align-items:center}
+    .train{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#102b46;box-shadow:var(--shadow)}
+    .train img{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;image-rendering:pixelated}
+    .companion-copy h2{font-size:clamp(38px,5vw,58px);line-height:1;text-transform:uppercase}.companion-copy p{color:var(--muted);margin:18px 0 0}.companion-copy .button{margin-top:26px}
+    .honesty{border:1px solid var(--line);border-radius:8px;padding:24px;margin-top:28px;color:var(--muted);font-size:13px}.honesty strong{color:var(--ink)}
+    .faq{display:grid;gap:10px;max-width:820px}.faq details{border:1px solid var(--line);border-radius:8px;background:var(--panel);padding:18px 20px}.faq summary{cursor:pointer;font-weight:700}.faq p{color:var(--muted);font-size:14px;margin:12px 0 0}
+    .final{padding-top:40px}.final-card{background:linear-gradient(135deg,var(--panel),#203c47);border:1px solid var(--line);border-radius:10px;padding:42px;display:flex;align-items:center;justify-content:space-between;gap:30px}.final-card h2{font-size:clamp(34px,5vw,54px);line-height:1;text-transform:uppercase}.final-card p{color:var(--muted);margin-top:12px;max-width:600px}
+    footer{padding:36px 0;color:var(--muted);font-size:12px}.footin{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+    @media(max-width:820px){.hero-grid,.companion,.artifacts{grid-template-columns:1fr}.hero{padding-top:56px}.terminal{transform:none}.proof-grid{grid-template-columns:repeat(2,1fr)}.proof-item:nth-child(3){border-left:0;border-top:1px solid var(--line)}.proof-item:nth-child(4){border-top:1px solid var(--line)}.module-grid{grid-template-columns:1fr}.final-card{align-items:flex-start;flex-direction:column}.navlinks a:not(.button){display:none}}
+    @media(max-width:520px){.wrap{width:min(100% - 28px,1120px)}h1{font-size:49px}.proof-grid{grid-template-columns:1fr}.proof-item{border-left:0;border-top:1px solid var(--line)}.proof-item:first-child{border-top:0}.hero-actions .button{width:100%}.termbody{font-size:11px;padding:16px}.final-card{padding:28px}}
+  </style>
+</head>
+<body>
+  <nav class="nav">
+    <div class="wrap navin">
+      <a class="brand" href="/">Ticket <span>Terminal</span></a>
+      <div class="navlinks">
+        <a href="#curriculum">Curriculum</a>
+        <a href="#what-you-get">What you get</a>
+        <a class="button primary checkout-link" href="__COURSE_CHECKOUT_URL__">Get the founding edition · $1</a>
+      </div>
+    </div>
+  </nav>
+
+  <main>
+    <header class="hero">
+      <div class="wrap hero-grid">
+        <div>
+          <div class="eyebrow mono">45-minute field guide · $1 founding edition</div>
+          <h1>Stop paying coding agents to relearn the same system.</h1>
+          <p class="lede">A practical workflow for reducing repeated context, wasted runs, and review time across SDLC work—while keeping Jira or Notion as the source of truth.</p>
+          <div class="hero-actions">
+            <a class="button primary checkout-link" href="__COURSE_CHECKOUT_URL__">Get instant access · $1</a>
+            <a class="button" href="#curriculum">See the curriculum</a>
+          </div>
+          <p class="micro mono">First 50 buyers. No subscription. Then the price becomes $9.</p>
+          <div class="honesty"><strong>Founder observation:</strong> after moving his own Claude workflow exclusively through Ticket Terminal, the founder observed roughly 60% lower Claude spend. This was not a controlled study and is not a promised result; task volume, models, caching, and baseline all matter.</div>
+        </div>
+        <div class="terminal" aria-label="Example durable agent workflow">
+          <div class="termbar"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span class="termname mono">DEVOPS-768 · agent session</span></div>
+          <div class="termbody">
+            <div><span class="prompt">$</span> open ticket DEVOPS-768</div>
+            <div class="dim">loading acceptance criteria + relevant memory</div>
+            <span class="rule">Rule: the ticket owns intent. The session owns execution. The digest owns the handoff.</span>
+            <div><span class="prompt">$</span> codex --ticket DEVOPS-768</div>
+            <div class="dim">files changed: 3 · tests: 18 passed</div>
+            <div class="dim">decision captured: retry policy v2</div>
+            <div class="ok">✓ reviewed digest ready for Jira</div>
+            <div class="ok">✓ next ticket inherits the useful memory</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="proof">
+      <div class="wrap proof-grid">
+        <div class="proof-item"><strong>Spend less on repetition</strong><span>Load relevant memory instead of rebuilding context from scratch.</span></div>
+        <div class="proof-item"><strong>Review faster</strong><span>Keep the decisions, tests, files, blockers, and evidence together.</span></div>
+        <div class="proof-item"><strong>Keep the tracker</strong><span>Jira or Notion stays the shared source of truth.</span></div>
+        <div class="proof-item"><strong>Measure the result</strong><span>Compare time, corrections, activation, and estimated spend per ticket.</span></div>
+      </div>
+    </div>
+
+    <section id="curriculum">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow mono">Four short modules</div>
+          <h2>A workflow you can measure on the next real ticket.</h2>
+          <p>This is deliberately compact. Each module ends with a concrete artifact and the guide includes a five-ticket baseline for measuring your own time and spend.</p>
+        </div>
+        <div class="module-grid">
+          <article class="module"><div class="module-num mono">01 · THE CONTRACT</div><h3>Turn a vague ticket into an executable brief</h3><p>Separate the goal, constraints, acceptance test, and non-goals so the agent knows what “done” means before it edits anything.</p><div class="output mono">OUTPUT → one-page ticket contract</div></article>
+          <article class="module"><div class="module-num mono">02 · THE SESSION</div><h3>Give the agent enough context, not the whole company</h3><p>Choose the repo, tools, files, and relevant memory. Keep secrets and irrelevant history out. Define where human approval belongs.</p><div class="output mono">OUTPUT → session-start checklist</div></article>
+          <article class="module"><div class="module-num mono">03 · THE EVIDENCE</div><h3>Know what changed and why</h3><p>Capture decisions, files changed, tests run, blockers, transcript pointers, and estimated spend without dumping raw terminal noise into Jira.</p><div class="output mono">OUTPUT → reviewed manager digest</div></article>
+          <article class="module"><div class="module-num mono">04 · THE MEMORY</div><h3>Let the next ticket start smarter</h3><p>Promote reusable decisions into plain markdown. Version rules and runbooks. Keep provider-specific chat history from becoming your knowledge base.</p><div class="output mono">OUTPUT → memory promotion rubric</div></article>
+        </div>
+      </div>
+    </section>
+
+    <section id="what-you-get" class="artifact-section">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="eyebrow mono">Included</div>
+          <h2>The guide plus the working templates.</h2>
+          <p>Use the method manually, adapt it to your own stack, or run it with the open-source companion.</p>
+        </div>
+        <div class="artifacts">
+          <div class="sheet">
+            <h3>Download pack</h3>
+            <ul>
+              <li>45-minute field guide in web and PDF-friendly form</li>
+              <li>Ticket contract template for Jira and Notion</li>
+              <li>Agent session-start and review checklists</li>
+              <li>Manager digest template for controlled write-back</li>
+              <li>Memory promotion rubric with versioned-rule example</li>
+              <li>One complete worked ticket example</li>
+            </ul>
+          </div>
+          <aside class="price-panel">
+            <div><div class="eyebrow mono">Founding edition · first 50</div><div class="price">$1</div><p class="price-note">One payment. Instant access. After 50 purchases the price becomes $9. Ticket Terminal remains free and Apache-2.0.</p></div>
+            <a class="button primary checkout-link" href="__COURSE_CHECKOUT_URL__">Get the course</a>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap companion">
+        <div class="train"><img src="../assets/train-station.png" alt="Pixel-art train arriving at the Ticket Terminal station"></div>
+        <div class="companion-copy">
+          <div class="eyebrow mono">Optional companion</div>
+          <h2>The method works without our product.</h2>
+          <p>Ticket Terminal is the free, local-first implementation: existing Jira or Notion tickets open real Claude and Codex sessions, with durable transcripts, activity, shared markdown memory, and per-ticket cost estimates.</p>
+          <a class="button" href="https://github.com/ticketterminal/ticket-terminal">View the open-source project ↗</a>
+          <div class="honesty"><strong>Important:</strong> the course does not promise a percentage improvement or cost reduction. It teaches a measurable workflow. Whether it saves time or model spend depends on your work, team, and baseline.</div>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <div class="section-head"><div class="eyebrow mono">Questions</div><h2>Before you spend the dollar.</h2></div>
+        <div class="faq">
+          <details><summary>Who is this for?</summary><p>Developers, tech leads, SREs, platform engineers, and engineering managers already using Jira or Notion plus Claude Code or Codex.</p></details>
+          <details><summary>Do I need Ticket Terminal?</summary><p>No. The method and templates stand alone. Ticket Terminal is included as a free, optional implementation.</p></details>
+          <details><summary>Is this a video course?</summary><p>No. It is a compact field guide and template pack designed to be used beside a real ticket. The first version is intentionally short and practical.</p></details>
+          <details><summary>Will this reduce my LLM bill?</summary><p>The founder observed roughly 60% lower Claude spend after moving his workflow exclusively through Ticket Terminal. That is a personal before/after observation, not a controlled result or guarantee. The guide gives you a five-ticket baseline so you can measure your own time, corrections, and spend.</p></details>
+        </div>
+      </div>
+    </section>
+
+    <section class="final">
+      <div class="wrap final-card">
+        <div><div class="eyebrow mono">One ticket is enough to test it</div><h2>Make the next agent run inspectable.</h2><p>Use the ticket contract, run one focused session, and finish with evidence another human can review.</p></div>
+        <a class="button primary checkout-link" href="__COURSE_CHECKOUT_URL__">Get instant access · $1</a>
+      </div>
+    </section>
+  </main>
+
+  <footer><div class="wrap footin"><span>© 2026 Ticket Terminal</span><span><a href="/">Product</a> · <a href="https://github.com/ticketterminal/ticket-terminal">GitHub</a></span></div></footer>
+  <script>
+    document.querySelectorAll('.checkout-link').forEach(function (link) {
+      if (link.getAttribute('href') === '__COURSE_CHECKOUT_URL__') {
+        link.setAttribute('aria-disabled', 'true');
+        link.setAttribute('title', 'Checkout is not connected yet');
+        link.addEventListener('click', function (event) { event.preventDefault(); });
+      }
+    });
+  </script>
+</body>
+</html>

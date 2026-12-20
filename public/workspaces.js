@@ -153,6 +153,7 @@ export function applyRouteWorkspace(slug){
   state.boardGeneration++;   // invalidates anything already in flight for the old workspace
   state.pendingTicketStatuses.clear(); // optimistic overlays belong to the board being left
   state.workspaceSlug = slug;
+  document.dispatchEvent(new Event("wmp:workspace-change"));
   renderWorkspacePicker();
   switchWorkspace(slug, detached);
   return true;

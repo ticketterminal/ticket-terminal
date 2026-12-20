@@ -45,7 +45,7 @@ def valid_slug(slug: str) -> bool:
 
 # What `migrate_if_needed` lifts out of data/ into data/workspaces/default/.
 MIGRATED_ENTRIES = ("db.json", "settings.json", "categories.json", "docs.json",
-                    "category-management.json", "sessions")
+                    "category-management.json", "workspace-agent.json", "sessions")
 
 _lock = threading.RLock()
 # None means "nothing asked for a particular workspace" — resolved to the
