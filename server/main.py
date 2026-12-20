@@ -33,7 +33,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from fastapi import Body, FastAPI, WebSocket
+from fastapi import Body, FastAPI, WebSocket, WebSocketException
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.websockets import WebSocketDisconnect
@@ -50,6 +50,7 @@ import host_bridge_client
 import pty_io
 import spend_ledger
 import terminal_draft
+import ticket_draft
 import db
 import jira_sync
 import memory_analysis
@@ -58,6 +59,7 @@ import notion_sync
 import settings_store
 import workflow_insights
 import workspaces
+import workspace_agent
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 PUBLIC_DIR = BASE_DIR / "public"
@@ -76,6 +78,31 @@ app = FastAPI()
 def sessions_dir() -> Path:
     """Terminal transcripts belong to one board — see workspaces.py."""
     return workspaces.root() / "sessions"
+
+
+def _workspace_opening_prompt(ticket_snapshot: list[dict] | None = None) -> str:
+    """The board-agent contract. Ticket data is present only after explicit UI opt-in."""
+    memory_path = memory_analysis.memory_dir_info()["path"]
+    lines = [
+        "You are the Ticket Terminal workspace agent. This conversation may span several tickets, "
+        "an epic, architecture/productivity analysis, or work that is not a ticket yet.",
+        f"The version-controlled shared memory repository is the source of truth and is available at {memory_path}. "
+        "Use it when relevant and say which memories or skills materially informed the work.",
+        "Do not assume you can see the board's tickets unless a ticket snapshot appears below.",
+        "When the conversation becomes concrete tracked work, suggest (never automatically create) a ticket and "
+        "finish that response with exactly: TICKET_PROPOSAL: {\"summary\":\"short title\",\"description\":\"context, why, and acceptance outcome\",\"type\":\"Task\"}",
+    ]
+    tickets = list(ticket_snapshot or [])[:100]
+    if tickets:
+        lines.append("The user explicitly shared this current filtered ticket snapshot:")
+        for ticket in tickets:
+            key = str(ticket.get("key") or "")[:80]
+            summary = str(ticket.get("summary") or "")[:300]
+            status = str(ticket.get("status") or "")[:80]
+            lines.append(f"- {key} [{status}]: {summary}")
+    else:
+        lines.append("No ticket snapshot was shared. Ask before reasoning about the board's ticket set.")
+    return "\n".join(lines)
 
 
 # ---------- workspaces: which board is this request talking about ----------
@@ -392,6 +419,288 @@ async def _start_background_tracker_sync():
 @app.get("/api/tickets")
 def get_tickets():
     return db.read()["jiraTickets"]
+
+
+@app.get("/api/workspace-agent")
+def get_workspace_agent():
+    record = workspace_agent.read()
+    history = workspace_agent.history()
+    for row in history:
+        if not row["title"]:
+            row["title"] = _workspace_session_title(row["key"], row["provider"])
+    return {
+        "ok": True,
+        "history": history,
+        "sessions": {provider: record.get(provider + "SessionId") if not record.get(provider + "DeletedAt") else None
+                     for provider in ("claude", "codex")},
+        "trackers": [name for name, tracker in TRACKERS.items() if tracker.configured()],
+        "ticketContextShared": bool(record.get("ticketContextShared")),
+        "ticketContextCount": int(record.get("ticketContextCount") or 0),
+    }
+
+
+@app.post("/api/workspace-agent/context")
+def set_workspace_agent_context(body: dict = Body(...), session: str = workspace_agent.KEY):
+    """Prepare the next explicit context injection; ticket access is opt-in, never implicit."""
+    share = bool(body.get("shareTickets"))
+    snapshot = body.get("tickets") if share and isinstance(body.get("tickets"), list) else []
+    snapshot = [row for row in snapshot[:100] if isinstance(row, dict)]
+    prompt = _workspace_opening_prompt(snapshot)
+    record = workspace_agent.update({
+        "openingPrompt": prompt,
+        "ticketContextShared": share,
+        "ticketContextCount": len(snapshot),
+        "ticketContextUpdatedAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    }, session)
+    if record is None:
+        return {"ok": False, "error": "Workspace session is no longer available."}
+    return {"ok": True, "prompt": prompt, "ticketCount": len(snapshot)}
+
+
+@app.post("/api/workspace-agent/sessions")
+def new_workspace_agent_session(body: dict = Body(...)):
+    provider = body.get("provider")
+    if provider not in ("claude", "codex"):
+        return {"ok": False, "error": "unknown provider"}
+    return {"ok": True, "session": workspace_agent.create(provider, datetime.datetime.now(datetime.timezone.utc).isoformat())}
+
+
+@app.post("/api/workspace-agent/sessions/{key}/save")
+def save_workspace_agent_session(key: str, provider: str):
+    if provider not in ("claude", "codex"):
+        return {"ok": False, "error": "unknown provider"}
+    record = workspace_agent.read(key, provider)
+    if record is None or (key == workspace_agent.KEY and not (
+        record.get(provider + "SessionId") or (provider == "codex" and record.get("codexSessionMarker"))
+    )):
+        return {"ok": False, "error": "Workspace session is no longer available."}
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    patch = {workspace_agent.session_field(key, provider, "savedAt"): now}
+    return {"ok": workspace_agent.update(patch, key, provider) is not None}
+
+
+@app.patch("/api/workspace-agent/sessions/{key}")
+def rename_workspace_agent_session(key: str, provider: str, body: dict = Body(...)):
+    title = body.get("title")
+    if provider not in ("claude", "codex") or not isinstance(title, str):
+        return {"ok": False, "error": "Invalid session name."}
+    title = " ".join(title.split())
+    if not title or len(title) > 100:
+        return {"ok": False, "error": "Enter a session name between 1 and 100 characters."}
+    if not _workspace_session_available(key, provider):
+        return {"ok": False, "error": "Workspace session is no longer available."}
+    field = workspace_agent.session_field(key, provider, "title")
+    record = workspace_agent.update({field: title}, key, provider)
+    return {"ok": record is not None, "title": title}
+
+
+def _workspace_session_available(key, provider):
+    record = workspace_agent.read(key, provider)
+    return record is not None and (key != workspace_agent.KEY or bool(
+        record.get(provider + "SessionId") or (provider == "codex" and record.get("codexSessionMarker"))
+    ))
+
+
+def _proposal_from_transcript(path: Path | None) -> dict | None:
+    """Find the newest structured proposal in provider JSONL without asking another LLM."""
+    if not path or not path.exists():
+        return None
+    try:
+        raw = path.read_bytes()[-2_000_000:].decode("utf-8", errors="ignore")
+    except OSError:
+        return None
+    strings = []
+
+    def collect(value):
+        if isinstance(value, str):
+            strings.append(value)
+        elif isinstance(value, dict):
+            for child in value.values():
+                collect(child)
+        elif isinstance(value, list):
+            for child in value:
+                collect(child)
+
+    for line in raw.splitlines():
+        try:
+            collect(json.loads(line))
+        except ValueError:
+            strings.append(line)
+    decoder = json.JSONDecoder()
+    proposals = []
+    for text in strings:
+        offset = 0
+        marker = "TICKET_PROPOSAL:"
+        while True:
+            index = text.find(marker, offset)
+            if index < 0:
+                break
+            try:
+                value, used = decoder.raw_decode(text[index + len(marker):].lstrip())
+                if isinstance(value, dict) and str(value.get("summary") or "").strip():
+                    proposals.append({
+                        "summary": str(value["summary"]).strip()[:255],
+                        "description": str(value.get("description") or "").strip()[:12000],
+                        "type": str(value.get("type") or "Task").strip()[:80],
+                    })
+                offset = index + len(marker) + used
+            except (ValueError, TypeError):
+                offset = index + len(marker)
+    return proposals[-1] if proposals else None
+
+
+def _workspace_agent_log(provider: str, record: dict | None = None) -> Path | None:
+    if record is None:
+        record = workspace_agent.read()
+    session_id = record.get(provider + "SessionId")
+    if not session_id:
+        return None
+    if provider == "claude":
+        return memory_analysis.claude_project_dir(DEFAULT_WORKDIR) / f"{session_id}.jsonl"
+    return memory_analysis.codex_transcript_path(session_id)
+
+
+@functools.lru_cache(maxsize=128)
+def _suggest_workspace_title(path, provider, signature):
+    return agent_activity.suggest_workspace_title(path, provider)
+
+
+def _workspace_session_title(key, provider, record=None):
+    if record is None:
+        record = workspace_agent.read(key, provider)
+    if record is None:
+        return None
+    field = workspace_agent.session_field(key, provider, "title")
+    if record.get(field):
+        return record[field]
+    log = _workspace_agent_log(provider, record)
+    signature = _path_signature(log)
+    if signature is None:
+        return None
+    try:
+        title = _suggest_workspace_title(log, provider, signature)
+    except OSError:
+        return None
+    if title:
+        saved = workspace_agent.update({field: title}, key, provider, unless_set=field)
+        return saved.get(field) if saved else None
+    return None
+
+
+@app.get("/api/workspace-agent/proposal")
+def get_workspace_agent_proposal(provider: str = "claude"):
+    if provider not in ("claude", "codex"):
+        return {"ok": False, "error": "unknown provider"}
+    return {"ok": True, "proposal": _proposal_from_transcript(_workspace_agent_log(provider))}
+
+
+@app.post("/api/workspace-agent/ticket-draft")
+def create_workspace_agent_ticket_draft(provider: str = "claude", session: str = workspace_agent.KEY):
+    """Synthesize a draft server-side; never inject a prompt into the interactive PTY."""
+    if provider not in ("claude", "codex"):
+        return {"ok": False, "error": "unknown provider"}
+    record = _resolve_workspace_session(provider, session)
+    if record is None:
+        return {"ok": False, "error": "Workspace session is no longer available."}
+    log_path = _workspace_agent_log(provider, record)
+    if not record.get(provider + "SessionId") or (session != workspace_agent.KEY and (not log_path or not log_path.is_file())):
+        return {"ok": False, "error": "Send a message in this session before creating a ticket."}
+    return _draft_workspace_ticket(provider, log_path, require_message=session != workspace_agent.KEY)
+
+
+def _resolve_workspace_session(provider: str, key: str):
+    record = workspace_agent.read(key, provider)
+    if record is None:
+        return None
+    if provider == "codex" and not record.get("codexSessionId") and record.get("codexSessionMarker"):
+        session_id = codex_sessions.find_session(record["codexSessionMarker"], DEFAULT_WORKDIR)
+        if session_id:
+            record = workspace_agent.update({"codexSessionId": session_id}, key, provider)
+    return record
+
+
+def _draft_workspace_ticket(provider, log_path, require_message=False):
+    ticket = {"key": workspace_agent.KEY, "summary": "Workspace conversation",
+              "description": "Cross-ticket planning and analysis"}
+    try:
+        story = agent_activity.read_story(log_path, provider, ticket)
+        evidence = agent_activity.read_manager_evidence(log_path, provider, ticket)
+        evidence["conversation"] = [
+            message for message in evidence.get("conversation", [])
+            if "You are the Ticket Terminal workspace agent" not in str(message.get("text") or "")
+        ]
+        if require_message and not any(message["role"] == "user" for message in evidence["conversation"]):
+            return {"ok": False, "error": "Send a message in this session before creating a ticket."}
+        return {"ok": True, "draft": ticket_draft.generate(story, evidence)}
+    except Exception as error:
+        return {"ok": False, "error": str(error)}
+
+
+@app.post("/api/workspace-agent/tickets")
+def create_workspace_agent_ticket(body: dict = Body(...)):
+    """Create through the tracker API and optionally promote the workspace conversation."""
+    with _workspace_promotion_lock:
+        return _create_workspace_agent_ticket(body)
+
+
+_workspace_promotion_lock = threading.Lock()
+
+
+def _create_workspace_agent_ticket(body: dict):
+    summary = str(body.get("summary") or "").strip()
+    description = str(body.get("description") or "").strip()
+    issue_type = str(body.get("type") or "Task").strip()
+    source = str(body.get("source") or "").strip().lower()
+    if not summary:
+        return {"ok": False, "error": "ticket title cannot be empty"}
+    tracker = TRACKERS.get(source)
+    if tracker is None or not tracker.configured():
+        return {"ok": False, "error": source + " is not configured"}
+    provider = body.get("provider")
+    session_key = body.get("session", workspace_agent.KEY)
+    if not isinstance(session_key, str):
+        return {"ok": False, "error": "Invalid workspace session."}
+    move = body.get("moveConversation") and provider in ("claude", "codex")
+    try:
+        record = _resolve_workspace_session(provider, session_key) if move else None
+        if move and "session" in body and not (record and record.get(provider + "SessionId")):
+            return {"ok": False, "error": "This workspace conversation is no longer available to move."}
+        ticket = tracker.create_ticket(summary, description, issue_type)
+        db.update_ticket(ticket["key"], ticket)
+        moved = False
+        if record:
+            patch = {}
+            session_field = provider + "SessionId"
+            if record.get(session_field):
+                patch[session_field] = record[session_field]
+            if provider == "codex" and record.get("codexSessionMarker"):
+                patch["codexSessionMarker"] = record["codexSessionMarker"]
+            if patch:
+                promotion_contexts = ticket.get("agentPromotionContexts") if isinstance(ticket.get("agentPromotionContexts"), dict) else {}
+                promotion_contexts = {**promotion_contexts, provider: {
+                    "key": ticket["key"], "summary": ticket.get("summary") or summary,
+                    "description": ticket.get("description") or description,
+                    "url": ticket.get("url") or "", "source": source,
+                }}
+                patch["agentPromotionContexts"] = promotion_contexts
+                db.update_ticket(ticket["key"], patch)
+                clear = {session_field: None}
+                if provider == "codex" and "codexSessionMarker" in patch:
+                    clear["codexSessionMarker"] = None
+                if session_key != workspace_agent.KEY:
+                    clear["promotedTo"] = ticket["key"]
+                workspace_agent.update(clear, session_key, provider)
+                old_key = process_key_for(session_key, provider)
+                new_key = process_key_for(ticket["key"], provider)
+                with processes_lock:
+                    process = running_processes.pop(old_key, None)
+                    if process:
+                        running_processes[new_key] = process
+                moved = True
+        return {"ok": True, "ticket": db.read()["jiraTickets"][ticket["key"]],
+                "conversationMoved": moved, "provider": provider if moved else None}
+    except Exception as error:
+        return {"ok": False, "error": str(error)}
 
 
 @app.patch("/api/tickets/{key}")
@@ -1012,7 +1321,13 @@ def get_agent_activity(key: str, provider: str = "claude", limit: int = 100):
     """Structured tool history for one ticket terminal, from durable JSONL."""
     if provider not in ("claude", "codex"):
         return {"ok": False, "error": "unknown provider", "events": []}
-    ticket = db.read()["jiraTickets"].get(key)
+    is_workspace = key == workspace_agent.KEY or key.startswith(workspace_agent.KEY + "-")
+    record = _resolve_workspace_session(provider, key) if is_workspace else None
+    if is_workspace and record is None:
+        return {"ok": False, "error": "Workspace session is no longer available.", "events": []}
+    ticket = ({**record, "key": key, "summary": "Workspace conversation",
+               "description": "Cross-ticket planning and analysis"}
+              if is_workspace else db.read()["jiraTickets"].get(key))
     if ticket is None:
         return {"ok": False, "error": "no such ticket", "events": []}
     session_id = ticket.get(provider + "SessionId")
@@ -1034,6 +1349,37 @@ def get_agent_activity(key: str, provider: str = "claude", limit: int = 100):
         return {"ok": True, "events": events, "summary": summary, "sessionId": session_id}
     except Exception as e:
         return {"ok": False, "error": str(e), "events": [], "sessionId": session_id}
+
+
+@app.get("/api/workspace-agent/stats")
+def get_workspace_agent_stats(provider: str = "claude", session: str = workspace_agent.KEY):
+    """Live cost and memory use for the board-level session, cached by transcript revision."""
+    if provider not in ("claude", "codex"):
+        return {"ok": False, "error": "unknown provider"}
+    record = _resolve_workspace_session(provider, session)
+    if record is None:
+        return {"ok": False, "error": "Workspace session is no longer available."}
+    session_id = record.get(provider + "SessionId")
+    if not session_id:
+        return {"ok": True, "sessionId": None, "cost": None, "memory": {}}
+    log_path = _workspace_agent_log(provider, record)
+    title = _workspace_session_title(session, provider, record)
+    try:
+        costs, scanned = cost_analysis.get_session_costs_cached(
+            _ticket_transcript_signature(db.read()["jiraTickets"]) +
+            ((session, provider, session_id, _path_signature(log_path)),)
+        )
+        if provider == "claude":
+            usage = memory_analysis.session_memory_usage(DEFAULT_WORKDIR, session_id)
+        else:
+            usage = memory_analysis.codex_session_memory_usage(session_id)
+        return {"ok": True, "sessionId": session_id, "title": title, "cost": costs.get(session_id),
+                "memory": usage, "scanned": scanned}
+    except FileNotFoundError:
+        return {"ok": True, "sessionId": session_id, "title": title, "cost": None, "memory": {},
+                "warning": "codeburn is not installed"}
+    except Exception as error:
+        return {"ok": False, "error": str(error), "sessionId": session_id, "title": title, "memory": {}}
 
 
 def _ticket_session_log(ticket: dict, provider: str):
@@ -1467,6 +1813,60 @@ def kill_background_process(key: str):
     return {"ok": True}
 
 
+@app.post("/api/workspace-agent/sessions/{key}/recover")
+async def recover_workspace_agent_session(key: str, provider: str):
+    """Release a stuck terminal only when its conversation can be resumed."""
+    if provider not in ("claude", "codex"):
+        return {"ok": False, "error": "Unknown provider."}
+    record = await asyncio.to_thread(_resolve_workspace_session, provider, key)
+    transcript = _workspace_agent_log(provider, record) if record is not None else None
+    if not transcript or not transcript.is_file():
+        return {"ok": False, "error": "This session has no saved conversation to recover."}
+
+    registry_key = process_key_for(key, provider)
+    with processes_lock:
+        process = running_processes.pop(registry_key, None)
+    await _release_workspace_terminal(registry_key, process, "recovered")
+    return {"ok": True}
+
+
+def _remove_workspace_session(key, provider, registry_key):
+    with _workspace_promotion_lock, processes_lock:
+        if not _workspace_session_available(key, provider):
+            return False, None
+        field = workspace_agent.session_field(key, provider, "deletedAt")
+        workspace_agent.update({field: datetime.datetime.now(datetime.timezone.utc).isoformat()}, key, provider)
+        return True, running_processes.pop(registry_key, None)
+
+
+@app.delete("/api/workspace-agent/sessions/{key}")
+async def delete_workspace_agent_session(key: str, provider: str):
+    if provider not in ("claude", "codex"):
+        return {"ok": False, "error": "Unknown provider."}
+    registry_key = process_key_for(key, provider)
+    removed, process = await asyncio.to_thread(_remove_workspace_session, key, provider, registry_key)
+    if not removed:
+        return {"ok": False, "error": "Workspace session is no longer available."}
+    await _release_workspace_terminal(registry_key, process, "deleted")
+    return {"ok": True}
+
+
+async def _release_workspace_terminal(registry_key, process, reason):
+    if process:
+        reader = process.get("reader_task")
+        if reader:
+            reader.cancel()
+        try:
+            await asyncio.to_thread(_terminate_process, registry_key, process, reason)
+        finally:
+            socket = process.get("ws")
+            if socket:
+                try:
+                    await socket.close()
+                except (RuntimeError, OSError):
+                    pass
+
+
 @app.post("/api/tickets/{key}/handoff")
 async def handoff_session(key: str, provider: str = "claude"):
     """Hand a ticket's session off to the real Claude/Codex app for deep work
@@ -1550,36 +1950,75 @@ def _save_transcript(key: str, raw: bytes) -> tuple[str, bool]:
     is_first = not log_path.exists()
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with open(log_path, "ab") as f:
-        f.write(f"\n\n===== session opened {stamp} =====\n\n".encode())
-        f.write(raw)
+        f.write(f"\n\n===== session opened {stamp} =====\n\n".encode() + raw)
     return str(log_path), is_first
+
+
+def _promotion_context_text(context: dict) -> str:
+    description = str(context.get("description") or "").strip()[:5000]
+    return (
+        "[Ticket Terminal handoff]\n"
+        f"This conversation is now tracked as {context.get('key')}: {context.get('summary')}.\n"
+        + (f"Ticket description:\n{description}\n" if description else "")
+        + (f"Tracker: {context.get('url')}\n" if context.get("url") else "")
+        + "Continue this same conversation in the context of that ticket. The user's message follows this handoff context.\n\n"
+    )
+
+
+async def _inject_promotion_context(master_fd: int, key: str, provider: str, context: dict):
+    """Pre-fill one handoff notice without submitting or spending another agent turn."""
+    try:
+        await asyncio.sleep(1.5)
+        os.write(master_fd, terminal_draft.draft_bytes(_promotion_context_text(context)))
+    except (OSError, asyncio.CancelledError):
+        # If the PTY died during the transition, put the notice back so the next real
+        # reconnect can deliver it rather than silently losing the ticket identity.
+        ticket = db.read()["jiraTickets"].get(key)
+        if ticket:
+            contexts = ticket.get("agentPromotionContexts") if isinstance(ticket.get("agentPromotionContexts"), dict) else {}
+            db.update_ticket(key, {"agentPromotionContexts": {**contexts, provider: context}})
 
 
 @app.websocket("/ws/terminal/{key}")
 async def terminal_ws(websocket: WebSocket, key: str, provider: str = "claude"):
     await websocket.accept()
 
-    if provider not in ("claude", "codex") or key not in db.read()["jiraTickets"]:
+    is_workspace_agent = key == workspace_agent.KEY or key.startswith(workspace_agent.KEY + "-")
+    if provider not in ("claude", "codex") or (not is_workspace_agent and key not in db.read()["jiraTickets"]):
         await websocket.close(code=1008)
         return
-    executable, bridged = _resolve_agent(provider)
+    executable, bridged = await asyncio.to_thread(_resolve_agent, provider)
     if not executable:
         await websocket.send_text(provider + " is not installed or is not on the server PATH. Install it and sign in, then retry.")
         await websocket.close()
         return
     process_key = process_key_for(key, provider)
     log_key = key if provider == "claude" else key + ".codex"
-    ticket = db.read()["jiraTickets"][key]
+    ticket = (workspace_agent.read(key, provider) if is_workspace_agent else db.read()["jiraTickets"][key])
+    if ticket is None:
+        await websocket.close(code=1008)
+        return
+
+    def update_session(patch):
+        return workspace_agent.update(patch, key, provider) if is_workspace_agent else db.update_ticket(key, patch)
     cwd = ticket.get("workDir") or DEFAULT_WORKDIR
     if not os.path.isdir(cwd):
         cwd = DEFAULT_WORKDIR
+
+    promotion_context = None
+    if not is_workspace_agent:
+        contexts = ticket.get("agentPromotionContexts") if isinstance(ticket.get("agentPromotionContexts"), dict) else {}
+        promotion_context = contexts.get(provider)
+        if promotion_context:
+            remaining = {name: value for name, value in contexts.items() if name != provider}
+            db.update_ticket(key, {"agentPromotionContexts": remaining})
 
     session_id = ticket.get(provider + "SessionId")
     marker = ticket.get("codexSessionMarker")
     if provider == "codex" and not session_id and marker:
         session_id = await asyncio.to_thread(codex_sessions.find_session, marker, cwd)
         if session_id:
-            db.update_ticket(key, {"codexSessionId": session_id})
+            update_session({"codexSessionId": session_id})
 
     # A claude /handoff never needs a check here: it forks a one-time copy
     # into the Claude app's own storage (see handoff_session's docstring) and
@@ -1606,9 +2045,16 @@ async def terminal_ws(websocket: WebSocket, key: str, provider: str = "claude"):
     stale_reader_task = None
 
     transcript = bytearray()
-    loop = asyncio.get_event_loop()
+    use_no_daemon = False
+    if provider == "codex" and not bridged:
+        with processes_lock:
+            existing = running_processes.get(process_key)
+            needs_launch = not existing or existing["proc"].poll() is not None
+        if needs_launch:
+            use_no_daemon = await asyncio.to_thread(_codex_supports_no_daemon, executable)
 
     async def read_pty():
+        bytes_since_yield = 0
         while True:
             try:
                 data = await pty_io.read_chunk(master_fd)
@@ -1635,6 +2081,11 @@ async def terminal_ws(websocket: WebSocket, key: str, provider: str = "claude"):
                 await websocket.send_bytes(data)
             except Exception:
                 break
+            bytes_since_yield += len(data)
+            if bytes_since_yield >= 65536:
+                # A busy PTY and a writable socket can both complete immediately.
+                bytes_since_yield = 0
+                await asyncio.sleep(0)
 
         try:
             await websocket.close()
@@ -1653,6 +2104,8 @@ async def terminal_ws(websocket: WebSocket, key: str, provider: str = "claude"):
     # to prevent. One uninterrupted critical section means whichever of the two
     # runs second always sees the first's claim and evicts it correctly.
     with processes_lock:
+        if is_workspace_agent and workspace_agent.read(key, provider) is None:
+            raise WebSocketException(code=1008)
         proc_info = running_processes.get(process_key)
         if proc_info and proc_info["proc"].poll() is None:
             # Process still alive — reconnect to its existing PTY for live streaming.
@@ -1675,7 +2128,7 @@ async def terminal_ws(websocket: WebSocket, key: str, provider: str = "claude"):
                 if session_id is None or not _claude_session_exists(cwd, session_id):
                     is_new_session = True
                     session_id = str(uuid.uuid4())
-                    db.update_ticket(key, {"claudeSessionId": session_id})
+                    update_session({"claudeSessionId": session_id})
                 agent_cmd = ["claude", "--session-id", session_id] if is_new_session else ["claude", "--resume", session_id]
             elif session_id:
                 # --no-daemon: see _codex_supports_no_daemon's docstring. Never needed
@@ -1683,14 +2136,14 @@ async def terminal_ws(websocket: WebSocket, key: str, provider: str = "claude"):
                 # otherwise only added if this resolved binary still accepts it —
                 # a genuine native/non-Docker install takes this same local-spawn
                 # path, not just the container's own bundled codex.
-                use_no_daemon = (not bridged) and _codex_supports_no_daemon(executable)
                 agent_cmd = ["codex", "--no-daemon", "resume", session_id] if use_no_daemon else ["codex", "resume", session_id]
             else:
                 marker = marker or "[Ticket Terminal " + str(uuid.uuid4()) + "]"
-                db.update_ticket(key, {"codexSessionMarker": marker})
-                prompt = marker + " Work on " + key + ": " + ticket.get("summary", "") + "\n" + ticket.get("url", "")
+                update_session({"codexSessionMarker": marker})
+                prompt = (marker + " " + (ticket.get("openingPrompt") or _workspace_opening_prompt())
+                          if is_workspace_agent else
+                          marker + " Work on " + key + ": " + ticket.get("summary", "") + "\n" + ticket.get("url", ""))
                 pending_draft = prompt
-                use_no_daemon = (not bridged) and _codex_supports_no_daemon(executable)
                 agent_cmd = ["codex", "--no-daemon"] if use_no_daemon else ["codex"]
 
             agent_cmd[0] = executable
@@ -1726,6 +2179,9 @@ async def terminal_ws(websocket: WebSocket, key: str, provider: str = "claude"):
             except Exception:
                 pass
 
+    if promotion_context:
+        asyncio.create_task(_inject_promotion_context(master_fd, key, provider, promotion_context))
+
     if is_reconnect:
         try:
             await websocket.send_bytes(b"[Reconnected to background session]\n")
@@ -1758,6 +2214,8 @@ async def terminal_ws(websocket: WebSocket, key: str, provider: str = "claude"):
             kind = payload.get("type")
             if kind == "start":
                 prompt = payload.get("prompt", "")
+                if is_workspace_agent and not prompt:
+                    prompt = ticket.get("openingPrompt") or _workspace_opening_prompt()
                 if is_new_session:
                     async def feed():
                         await asyncio.sleep(1.5)
@@ -1790,31 +2248,29 @@ async def terminal_ws(websocket: WebSocket, key: str, provider: str = "claude"):
         pass
     finally:
         reader_task.cancel()
-        # Save transcript if this was a new session or reconnect (not just a reconnect to existing)
-        if transcript:
-            log_path, is_first = _save_transcript(log_key, bytes(transcript))
-            if is_first:
-                db.add_note(key, f"{provider.title()} session log: {log_path}")
+        record_final_cost = False
         with processes_lock:
             proc_info = running_processes.get(process_key)
-            if proc_info:
-                # Only clear the reader/ws slot if a newer connection hasn't
-                # already claimed it out from under this one (the eviction
-                # above, from that newer connection's perspective).
-                if proc_info.get("reader_task") is reader_task:
-                    proc_info["reader_task"] = None
-                    proc_info["ws"] = None
-                    proc_info["detached_at"] = time.monotonic()
-                # Clean up dead processes
-                if proc_info["proc"].poll() is not None:
+            if proc_info and proc_info.get("reader_task") is reader_task:
+                proc_info["reader_task"] = None
+                proc_info["ws"] = None
+                proc_info["detached_at"] = time.monotonic()
+                if proc.poll() is not None:
                     running_processes.pop(process_key, None)
-                    # The agent CLI exited on its own (finished, or crashed) rather than
-                    # via an explicit Stop click — still a genuine "session is over" moment,
-                    # so record its final cost the same way kill_background_process does.
-                    if session_id:
-                        current_ticket = db.read()["jiraTickets"].get(key)
-                        if current_ticket:
-                            spend_ledger.append_entry(key, provider, session_id, current_ticket, "process-exited")
+                    record_final_cost = bool(session_id and not is_workspace_agent)
+
+        def persist_session():
+            if transcript:
+                log_path, is_first = _save_transcript(log_key, bytes(transcript))
+                if is_first and not is_workspace_agent:
+                    db.add_note(key, f"{provider.title()} session log: {log_path}")
+            if record_final_cost:
+                current_ticket = db.read()["jiraTickets"].get(key)
+                if current_ticket:
+                    spend_ledger.append_entry(key, provider, session_id, current_ticket, "process-exited")
+
+        if transcript or record_final_cost:
+            await asyncio.to_thread(persist_session)
 
 
 # ---------- Static frontend ----------

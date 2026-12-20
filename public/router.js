@@ -6,7 +6,7 @@
 // unchanged.
 import { state } from "./state.js";
 import { renderDetail } from "./detail-view.js";
-import { renderMemoryGraph } from "./memory-graph.js";
+import { renderMemoryGraph } from "./memory-graph.js?v=memory-layout-2";
 import { renderSettingsPage } from "./settings.js";
 import { renderInsightsPage } from "./insights.js";
 import { renderTerminalPage, disposeTerminalPage } from "./terminal-page.js";

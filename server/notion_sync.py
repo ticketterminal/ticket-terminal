@@ -137,6 +137,37 @@ def configured() -> bool:
     return bool(c["access_token"] and c["database_id"])
 
 
+def create_ticket(summary: str, description: str = "", issue_type: str = "Task") -> dict:
+    """Create a row in the configured database using its mapped title/description roles."""
+    if not configured():
+        raise _not_configured_error()
+    config = get_config()
+    schema = get_schema(config["database_id"])
+    roles = resolve_roles(schema)
+    title = roles.get("title") or {}
+    if not title.get("name"):
+        raise RuntimeError("Notion's title property is not mapped — configure it in Settings")
+    properties = {
+        title["name"]: {"title": [{"type": "text", "text": {"content": summary}}]},
+    }
+    desc = roles.get("description") or {}
+    children = []
+    if description and desc.get("name") and desc.get("type") == "rich_text":
+        properties[desc["name"]] = {"rich_text": [{"type": "text", "text": {"content": description[:2000]}}]}
+    elif description:
+        children = [{"object": "block", "type": "paragraph", "paragraph": {
+            "rich_text": [{"type": "text", "text": {"content": part[:2000]}}]
+        }} for part in description.split("\n\n") if part.strip()]
+    body = {"parent": {"database_id": config["database_id"]}, "properties": properties}
+    if children:
+        body["children"] = children[:100]
+    page = _request("POST", "/pages", json=body)
+    ticket = page_to_fields(page, roles)
+    ticket.update({"description": description, "source": "notion", "notionPageId": page["id"],
+                   "categories": [], "contentTags": [], "reviewed": False})
+    return ticket
+
+
 def invalidate_cache():
     """Call after a Settings-page save — a different database has a different
     schema, so neither the cached column list nor the discovered sprint shape

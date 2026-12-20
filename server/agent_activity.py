@@ -272,6 +272,11 @@ def _story_request(messages: list[tuple[str, str]], ticket: dict) -> str:
         stripped = text.strip()
         if stripped.startswith("<task-notification>") or stripped.startswith("<system-reminder>"):
             continue
+        # The board-level agent's first user-shaped transcript entry is Ticket Terminal's
+        # own operating contract, not the human's request. Promoting that conversation to a
+        # ticket must title the actual work, never "You are the Ticket Terminal workspace agent".
+        if "You are the Ticket Terminal workspace agent" in stripped:
+            continue
         stripped = re.sub(r"^Work on\s+\S+\s*(?:\([^)]*\))?:\s*", "", stripped, flags=re.IGNORECASE)
         stripped = re.sub(r"https?://\S+", "", stripped).strip()
         if len(stripped) >= 12:
@@ -341,17 +346,9 @@ def read_story(log_path: Path | None, provider: str, ticket: dict) -> dict:
     return result
 
 
-def read_manager_evidence(log_path: Path | None, provider: str, ticket: dict) -> dict:
-    """Return bounded conversational evidence for a manager-level synthesis.
-
-    Tool output is intentionally excluded. The summary model needs the agent's
-    architectural reasoning and conclusions, not terminal noise or a second
-    copy of the action trail. Transcript text remains untrusted input to the
-    tool-less summarizer.
-    """
-    request = _compact(ticket.get("description") or ticket.get("summary") or ticket.get("key") or "", 1200)
+def _read_conversation(log_path: Path | None, provider: str) -> list[tuple[str, str]]:
     if provider not in {"claude", "codex"} or not log_path or not log_path.exists():
-        return {"request": request, "conversation": []}
+        return []
     stat = log_path.stat()
     messages: list[tuple[str, str]] = []
     with log_path.open("rb") as raw:
@@ -367,6 +364,48 @@ def read_manager_evidence(log_path: Path | None, provider: str, ticket: dict) ->
             message = _conversation_message(entry, provider)
             if message:
                 messages.append(message)
+    return messages
+
+
+def suggest_workspace_title(log_path: Path, provider: str) -> str | None:
+    """Extract the opening topic after three user messages have had replies."""
+    completed = 0
+    pending = False
+    requests = []
+    previous_user = None
+    for role, text in _read_conversation(log_path, provider):
+        if role == "assistant":
+            if pending:
+                completed += 1
+                pending = False
+            continue
+        text = text.strip()
+        if text.startswith(("<task-notification>", "<system-reminder>", "<environment_context>")) or "You are the Ticket Terminal workspace agent" in text:
+            continue
+        if provider == "codex" and text == previous_user:  # Codex can record both an event and a message.
+            continue
+        previous_user = text
+        pending = True
+        requests.append(text)
+    if completed < 3:
+        return None
+    topic = _story_request([("user", text) for text in requests], {"summary": " "})
+    topic = _SECRET_FLAG_RE.sub(lambda match: match[1] + " •••", topic)
+    topic = _SECRET_ASSIGNMENT_RE.sub(lambda match: match[1] + "=•••", topic)
+    topic = re.sub(r"^(?:please\s+|(?:can|could|would) you\s+|i (?:want|need) to\s+)+", "", topic, flags=re.I)
+    title = next(iter(_sentences(topic)), "").strip(" ?.!")
+    if len(title) > 72:
+        title = title[:72].rsplit(" ", 1)[0] or title[:72]
+        title += "…"
+    return title[:1].upper() + title[1:] if title else None
+
+
+def read_manager_evidence(log_path: Path | None, provider: str, ticket: dict) -> dict:
+    """Return bounded conversational evidence for a manager-level synthesis."""
+    request = _compact(ticket.get("description") or ticket.get("summary") or ticket.get("key") or "", 1200)
+    messages = _read_conversation(log_path, provider)
+    if not messages:
+        return {"request": request, "conversation": []}
 
     # Preserve the initiating request plus the most recent reasoning. Repeated
     # terminal redraws/tool results never enter this list.

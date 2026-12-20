@@ -2,6 +2,12 @@
 import re
 
 
+def draft_bytes(text):
+    """Bracketed-paste text into a TUI composer without submitting it."""
+    text = ''.join(c for c in str(text or '') if c in '\n\t' or ord(c) >= 32).replace('\x7f', '')
+    return b'\x1b[200~' + text.encode() + b'\x1b[201~'
+
+
 def draft_when_ready(state, output):
     if not state.get('draft'):
         return None
@@ -15,5 +21,4 @@ def draft_when_ready(state, output):
     state.pop('draft_screen', None)
     # Bracketed paste preserves multiline text in the composer. No trailing
     # CR or LF is sent outside the paste, so only the user can submit it.
-    text = ''.join(c for c in text if c in '\n\t' or ord(c) >= 32).replace('\x7f', '')
-    return b'\x1b[200~' + text.encode() + b'\x1b[201~'
+    return draft_bytes(text)

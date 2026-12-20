@@ -320,7 +320,27 @@ class JiraDiscoverBrandNewWorkspaceTests(unittest.TestCase):
         _, post = self.discover([])
         jql = post.call_args.kwargs["json"]["jql"]
         self.assertIn("created >", jql, "now that something is tracked, the next call goes back to incremental")
-        self.assertIn("ORDER BY created ASC", jql, "incremental catch-up still walks forward in time, oldest-missed first")
+        self.assertIn("OR updated >", jql)
+        self.assertIn("ORDER BY updated ASC", jql)
+
+    def test_incremental_search_imports_an_old_issue_moved_into_the_project_on_page_two(self):
+        tracked = issue()
+        tracked["fields"]["created"] = "2026-12-01T11:24:00+02:00"
+        self.discover([tracked])
+        moved = {**issue(), "key": "OPS-893"}
+        moved["fields"].update(created="2026-11-30T13:34:00+02:00", updated="2026-12-01T11:10:00+02:00")
+        first_page = JiraResponse([tracked])
+        second_page = JiraResponse([moved])
+        with patch.object(first_page, "json", return_value={"issues": [tracked], "nextPageToken": "next", "isLast": False}), \
+             patch.object(jira_sync, "get_config", return_value=self.config), \
+             patch.object(jira_sync.auto_categorize, "classify_many", return_value={}) as classify, \
+             patch.object(jira_sync.requests, "post", side_effect=[first_page, second_page]) as post:
+            result = jira_sync.discover_new_tickets(self.db)
+        self.assertEqual(result["added"], ["OPS-893"])
+        self.assertEqual(self.db.data["jiraTickets"]["OPS-893"]["createdAt"], moved["fields"]["created"])
+        self.assertIn('OR updated > "2026-12-01 05:24"', post.call_args_list[0].kwargs["json"]["jql"])
+        self.assertEqual(post.call_args_list[1].kwargs["json"]["nextPageToken"], "next")
+        self.assertEqual([row["key"] for row in classify.call_args.args[0]], ["OPS-893"])
 
     def test_classification_is_one_batched_call_not_one_per_ticket(self):
         with patch.object(jira_sync, "configured", return_value=True), \

@@ -17,14 +17,17 @@ class FakeTerminal {
   hasSelection(){ return Boolean(this.selection); }
   setSelection(value){ this.selection=value; this.selectionHandler(); }
   write(){}
-  focus(){}
+  focus(){ this.focused=true; }
   dispose(){}
 }
 class FakeWebSocket {
+  static CONNECTING=0;
   static OPEN=1;
-  constructor(){ this.readyState=FakeWebSocket.OPEN; }
-  addEventListener(){}
-  send(){}
+  static nextReadyState=FakeWebSocket.OPEN;
+  constructor(){ this.readyState=FakeWebSocket.nextReadyState; this.listeners={}; this.sent=[]; FakeWebSocket.latest=this; }
+  addEventListener(type,callback){ this.listeners[type]=callback; }
+  send(data){ this.sent.push(JSON.parse(data)); }
+  open(){ this.readyState=FakeWebSocket.OPEN; this.listeners.open?.(); }
   close(){}
 }
 class FakeResizeObserver { observe(){} disconnect(){} }
@@ -64,5 +67,45 @@ term.setSelection('');
 assert.equal(button.hidden,true);
 assert.equal(term.keyHandler({type:'keydown',key:'c',metaKey:false,ctrlKey:true,shiftKey:false}),true,'Ctrl+C still reaches the PTY as interrupt without a selection');
 assert.equal(term.keyHandler({type:'keydown',key:'c',metaKey:false,ctrlKey:true,shiftKey:true}),false,'Ctrl+Shift+C remains a copy-only shortcut');
+
+const connectingHost=document.body.appendChild(document.createElement('div'));
+FakeWebSocket.nextReadyState=0;
+window.openTicketTerminal(connectingHost,'OPS-2','opening context',{provider:'claude',focus:false});
+const connectingSocket=FakeWebSocket.latest;
+assert.equal(FakeTerminal.latest.focused,undefined,'restoring a terminal leaves keyboard focus alone');
+FakeTerminal.latest.dataHandler('who');
+FakeTerminal.latest.dataHandler('ami');
+assert.equal(connectingHost.sendTicketTerminalText('create a ticket',true),true,'programmatic input is accepted while the session is connecting');
+assert.equal(connectingSocket.sent.length,0,'queued input is not written before the socket opens');
+const realSetTimeout=globalThis.setTimeout;
+globalThis.setTimeout=callback=>{ callback(); return 1; };
+connectingSocket.open();
+globalThis.setTimeout=realSetTimeout;
+assert.deepEqual(connectingSocket.sent.map(message=>message.type),['start','resize','input','input'],'queued input follows the normal session startup messages');
+assert.equal(connectingSocket.sent[2].data,'whoami','keystrokes are retained while connecting');
+assert.equal(connectingSocket.sent[3].data,'create a ticket\r');
+connectingHost.disposeTicketTerminal();
+assert.equal(connectingHost.childNodes.length,0,'detaching releases the terminal DOM');
+
+const backgroundHost=document.body.appendChild(document.createElement('div'));
+window.openTicketTerminal(backgroundHost,'OPS-3','',{focus:false});
+const backgroundSocket=FakeWebSocket.latest;
+backgroundSocket.open();
+let suspend;
+globalThis.setTimeout=(callback, delay) => {
+  assert.equal(delay,30000);
+  suspend=callback;
+};
+document.hidden=true;
+document.dispatchEvent(new window.Event('visibilitychange'));
+globalThis.setTimeout=realSetTimeout;
+suspend();
+assert.equal(backgroundHost.childNodes.length,0,'an idle background tab releases the terminal');
+document.hidden=false;
+document.dispatchEvent(new window.Event('visibilitychange'));
+assert.notEqual(FakeWebSocket.latest,backgroundSocket,'returning reconnects to the session');
+assert.equal(FakeTerminal.latest.focused,undefined,'the reconnect preserves keyboard focus');
+backgroundHost.disposeTicketTerminal();
+host.disposeTicketTerminal();
 
 console.log('terminal-copy.mjs OK');

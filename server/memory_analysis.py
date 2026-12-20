@@ -14,6 +14,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 import threading
 from pathlib import Path
 
@@ -61,6 +62,53 @@ _SKIP_FILES = {"MEMORY.md", "README.md"}
 _LINK_RE = re.compile(r"\[\[([a-z0-9-]+)\]\]")
 _ID_RE = re.compile(r"^[a-z0-9-]+$")
 _MERMAID_RE = re.compile(r"```mermaid\n(.*?)```", re.DOTALL)
+_TICKET_KEY_RE = re.compile(r"\b([A-Z][A-Z0-9]{1,9}-\d+)\b")
+_TICKET_URL_RE = re.compile(r"(https?://[^\s<>()]+?/browse/([A-Z][A-Z0-9]{1,9}-\d+))", re.IGNORECASE)
+_NON_TICKET_PREFIXES = {"AES", "SHA"}
+
+
+def _git_history_by_file(memory_dir: Path) -> dict[str, dict]:
+    """Creation/update metadata from the memory repository's committed history.
+
+    The memory directory is a Git repository in the canonical setup. Git is the source of
+    truth for the timeline: filesystem mtimes are deliberately not used because a checkout,
+    restore, or copy would make them look like knowledge events that never happened.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(memory_dir.resolve()), "log", "--format=@@%H%x09%aI%x09%s", "--name-only", "--", "*.md"],
+            capture_output=True,
+            text=True,
+            timeout=8,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    if result.returncode != 0:
+        return {}
+
+    history: dict[str, dict] = {}
+    commit = None
+    for raw_line in result.stdout.splitlines():
+        line = raw_line.strip()
+        if line.startswith("@@"):
+            parts = line[2:].split("\t", 2)
+            commit = parts if len(parts) == 3 else None
+            continue
+        if not line or commit is None or "/" in line or not line.endswith(".md"):
+            continue
+        memory_id = Path(line).stem
+        sha, committed_at, subject = commit
+        entry = history.setdefault(memory_id, {
+            "createdAt": committed_at,
+            "updatedAt": committed_at,
+            "latestCommit": sha,
+            "latestCommitSubject": subject,
+        })
+        # git log is newest-first: the first encounter is the latest change and each later
+        # encounter moves only the creation date farther back.
+        entry["createdAt"] = committed_at
+    return history
 
 
 def _parse_frontmatter(text: str) -> tuple[dict, str]:
@@ -76,11 +124,41 @@ def _parse_frontmatter(text: str) -> tuple[dict, str]:
     return meta, text[end + 4:]
 
 
+def _ticket_refs(node_id: str, description: str, body: str) -> list[dict]:
+    """Ticket keys explicitly present in a memory, preserving a real tracker URL when stored.
+
+    Most memorystore ticket notes encode the Jira key in the filename/frontmatter but older
+    ones do not contain a URL. The frontend can safely construct that missing URL from its
+    configured Jira base; direct links in the repository remain authoritative when present.
+    """
+    # Keys in prose are conventionally uppercase. Keeping this case-sensitive avoids treating
+    # ordinary slug-shaped memory ids (for example memory-0) as tracker issues.
+    text = " ".join((description, body))
+    urls = {}
+    for match in _TICKET_URL_RE.finditer(text):
+        urls.setdefault(match.group(2).upper(), match.group(1).rstrip(".,;:"))
+    refs = []
+    seen = set()
+    for match in _TICKET_KEY_RE.finditer(text):
+        key = match.group(1).upper()
+        if key.split("-", 1)[0] in _NON_TICKET_PREFIXES:
+            continue
+        if key in seen:
+            continue
+        seen.add(key)
+        refs.append({"key": key, "url": urls.get(key, "")})
+    # A memory card is navigation, not a complete cross-reference index. Keep the primary
+    # issue and at most two closely related issues visible without swamping the timeline.
+    return refs[:3]
+
+
 def read_graph() -> dict:
-    """{nodes: [{id, description, type}], edges: [{from, to}]} — nodes are every memory file's
-    own frontmatter `name`/`description`/`metadata.type`; edges are [[wikilink]] references
-    found in each doc's body, deduped, and only kept when the target is a real node (a stale
-    or typo'd link just doesn't render as an edge, rather than erroring)."""
+    """Memory-repository nodes, wikilinks and committed-history dates for graph/timeline UI.
+
+    Nodes also include a local-only searchText field so graph and timeline search cover the
+    actual institutional knowledge, not only filenames and one-line descriptions.
+    """
+    history = _git_history_by_file(_memory_dir())
     nodes = []
     bodies = {}
     ids = set()
@@ -91,10 +169,14 @@ def read_graph() -> dict:
         node_id = meta.get("name") or path.stem
         ids.add(node_id)
         bodies[node_id] = body
+        description = str(meta.get("description", ""))
         nodes.append({
             "id": node_id,
-            "description": meta.get("description", ""),
+            "description": description,
             "type": (meta.get("metadata") or {}).get("type", ""),
+            "searchText": " ".join((node_id, description, body)),
+            "ticketRefs": _ticket_refs(node_id, description, body),
+            **history.get(path.stem, {}),
         })
     seen = set()
     edges = []
@@ -108,7 +190,23 @@ def read_graph() -> dict:
                 continue
             seen.add(key)
             edges.append({"from": node_id, "to": target})
-    return {"nodes": nodes, "edges": edges}
+
+    # Hub memories are the repository's main knowledge objects. The threshold finds the
+    # curated topology/access/infra maps from their real wikilink structure and requires no
+    # hard-coded filenames, so newly promoted hubs appear automatically.
+    degree = {node_id: 0 for node_id in ids}
+    outbound = {node_id: 0 for node_id in ids}
+    for edge in edges:
+        degree[edge["from"]] += 1
+        degree[edge["to"]] += 1
+        outbound[edge["from"]] += 1
+    for node in nodes:
+        # A hub curates a substantial set of other memories. In the real repository this
+        # identifies the topology, access and infrastructure maps while leaving richly linked
+        # ticket memories as events rather than incorrectly promoting them to main objects.
+        node["isHub"] = outbound[node["id"]] >= 10
+        node["linkCount"] = degree[node["id"]]
+    return {"nodes": nodes, "edges": edges, "source": "git" if history else "unversioned"}
 
 
 def read_doc(memory_id: str) -> str | None:
