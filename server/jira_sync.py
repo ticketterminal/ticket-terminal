@@ -133,6 +133,36 @@ def configured() -> bool:
     return bool(c["base_url"] and c["email"] and c["api_token"])
 
 
+def create_ticket(summary: str, description: str = "", issue_type: str = "Task") -> dict:
+    """Create a real Jira issue and return the board-facing minimum representation."""
+    if not configured():
+        raise RuntimeError("Jira sync not configured — set it up on the Settings page")
+    c = get_config()
+    fields = {
+        "project": {"key": c["project"]},
+        "summary": summary,
+        "issuetype": {"name": issue_type or "Task"},
+    }
+    if description:
+        fields["description"] = _text_to_adf(description)
+    resp = requests.post(
+        f"{c['base_url']}/rest/api/3/issue", json={"fields": fields},
+        auth=(c["email"], c["api_token"]), timeout=15,
+    )
+    resp.raise_for_status()
+    created = resp.json()
+    key = created.get("key")
+    if not key:
+        raise RuntimeError("Jira created the issue but did not return its key")
+    return {
+        "key": key, "summary": summary, "description": description,
+        "url": f"{c['base_url']}/browse/{key}", "issueType": issue_type or "Task",
+        "jiraStatus": "Backlog", "jiraPriority": "Medium", "source": "jira",
+        "createdAt": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "categories": [], "contentTags": [], "reviewed": False,
+    }
+
+
 def invalidate_cache():
     """Call after a Settings-page save — a new Jira instance/project can have
     a different workflow, so the cached status list (see
@@ -149,6 +179,8 @@ def _chunks(seq, size):
 def _newest_tracked_created_at(data):
     latest = None
     for t in data["jiraTickets"].values():
+        if (t.get("source") or "jira") != "jira":
+            continue
         raw = t.get("createdAt")
         if not raw:
             continue
@@ -164,13 +196,12 @@ def _newest_tracked_created_at(data):
 
 
 def discover_new_tickets(db) -> dict:
-    """Pull in tickets created since the newest one already tracked — incremental, not a full
-    backlog re-scan on every call, so a large project's history doesn't get re-walked on every
-    sync. On a brand-new workspace (nothing tracked yet, so there is no "newest" to be
-    incremental from) this instead pulls the project's c["sync_limit"] most recently created
-    tickets — the original import, newest work first, not a crawl from the start of the
-    project's history. From then on, _newest_tracked_created_at resolves to a real timestamp
-    and every later call is genuinely incremental from there. New tickets get a best-effort
+    """Import untracked issues created or updated in the Jira discovery window.
+
+    Moving an issue into the configured project changes its key and updated timestamp while
+    preserving its creation date. Include recent updates and finish every incremental search
+    page before importing, so tracked issues cannot fill the first page and hide moved ones.
+    The first import still takes one page of the newest issues. New tickets get a best-effort
     category guess via auto_categorize.classify_many() — one batched call for every newly
     found ticket, not one CLI call each (that was the actual cost of "Test connection" taking
     a long time to import even 50 tickets) — but stay marked reviewed:false with the usual
@@ -195,22 +226,35 @@ def discover_new_tickets(db) -> dict:
     jql = f'project = {c["project"]} ORDER BY created DESC'
     if newest is not None:
         cutoff = (newest - datetime.timedelta(hours=6)).strftime("%Y-%m-%d %H:%M")
-        jql = f'project = {c["project"]} AND created > "{cutoff}" ORDER BY created ASC'
+        jql = f'project = {c["project"]} AND (created > "{cutoff}" OR updated > "{cutoff}") ORDER BY updated ASC, key ASC'
 
-    resp = requests.post(
-        f"{c['base_url']}/rest/api/3/search/jql",
-        json={
-            "jql": jql,
-            "fields": ["summary", "description", "status", "priority", "reporter", "assignee", "created", "updated", "issuetype", "parent", "issuelinks"],
-            "maxResults": c["sync_limit"],
-        },
-        auth=(c["email"], c["api_token"]),
-        timeout=15,
-    )
-    resp.raise_for_status()
-    issues = resp.json().get("issues", [])
+    query = {
+        "jql": jql,
+        "fields": ["summary", "description", "status", "priority", "reporter", "assignee", "created", "updated", "issuetype", "parent", "issuelinks"],
+        "maxResults": c["sync_limit"],
+    }
+    issues_by_key = {}
+    seen_tokens = set()
+    while True:
+        resp = requests.post(
+            f"{c['base_url']}/rest/api/3/search/jql",
+            json=query.copy(),
+            auth=(c["email"], c["api_token"]),
+            timeout=15,
+        )
+        resp.raise_for_status()
+        page = resp.json()
+        for issue in page.get("issues", []):
+            issues_by_key[issue["key"]] = issue
+        token = page.get("nextPageToken")
+        if newest is None or not token or page.get("isLast"):
+            break
+        if token in seen_tokens:
+            raise RuntimeError("Jira returned a repeated issue search page token")
+        seen_tokens.add(token)
+        query["nextPageToken"] = token
 
-    new_issues = [issue for issue in issues if issue["key"] not in data["jiraTickets"]]
+    new_issues = [issue for key, issue in issues_by_key.items() if key not in data["jiraTickets"]]
     classify_candidates = [
         {"key": issue["key"], "summary": issue.get("fields", {}).get("summary", ""),
          "description": _adf_to_text(issue.get("fields", {}).get("description"))}
@@ -253,7 +297,7 @@ def discover_new_tickets(db) -> dict:
         })
         added.append(key)
 
-    return {"found": len(issues), "added": added}
+    return {"found": len(issues_by_key), "added": added}
 
 
 def sync_all_tickets(db) -> dict:

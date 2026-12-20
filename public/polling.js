@@ -41,6 +41,9 @@ export async function reloadBoard(){
       apiJson("/api/tickets"), apiJson("/api/people"), apiJson("/api/team-options"),
       apiJson("/api/ticket-costs"), apiJson("/api/ticket-memory-usage"), apiJson("/api/running-processes")
     ]);
+    // A terminal can open while the refresh is awaiting the server. Replacing
+    // the board at that point would dispose the xterm the user just opened.
+    if (generation !== state.boardGeneration || state.liveTerminalCount || document.hidden) return;
     if (costsRes && costsRes.ok) state.sessionCosts = costsRes.costs || {};
     if (memUsageRes && memUsageRes.ok) state.memoryUsage = memUsageRes.usage || {};
     if (processRes && processRes.ok){
@@ -49,7 +52,6 @@ export async function reloadBoard(){
       if (state.runningProcesses.size) startAgentActivityPoll();
       else if (!state.liveTerminalCount) stopAgentActivityPoll();
     }
-    if (generation !== state.boardGeneration) return; // switched workspace while these were in flight
     state.teamOptions = Array.isArray(teamOpts) && teamOpts.length ? teamOpts : DEFAULT_TEAM_OPTIONS.slice();
     state.peopleMap = peopleObj || {};
     let docs = Object.keys(ticketsObj || {})

@@ -44,11 +44,26 @@ export function attachTerminal(termHost, expandBtn, expandPanel, doc, data){
     controls.appendChild(view.toggle);
     controls.appendChild(view.summaryToggle);
     let started = false;
+    const agentName = provider === "codex" ? "Codex" : "Claude";
+
+    function detachEmbedded(){
+      if (!started) return;
+      panel.disposeTicketTerminal?.();
+      releaseTerminal(panel);
+      started = false;
+      button.dataset.terminalStarted = "false";
+      button.textContent = "Resume " + agentName;
+      view.toggle.hidden = true;
+      view.summaryToggle.hidden = true;
+      panel.hidden = true;
+    }
+    button.detachEmbedded = detachEmbedded;
 
     // The actual spawn/attach, split out from the click handler so "hand the
     // session back" (bigger-tab close) can force it open without depending
     // on the button's current hidden/started state the way a plain click does.
-    async function openEmbedded(){
+    async function openEmbedded({focus = true} = {}){
+      if (button.disabled || started) return;
       button.disabled = true;
       try {
         const response = await fetch(withWorkspace("/api/terminal-providers"));
@@ -57,6 +72,7 @@ export function attachTerminal(termHost, expandBtn, expandPanel, doc, data){
         const available = await response.json();
         if (!available.providers.includes(provider)) throw new Error(provider + " executable was not found. Set WMP_" + provider.toUpperCase() + "_BIN to its full path and restart the server.");
       } catch (error) {
+        if (!panel.isConnected || expandPanel.hidden) return;
         panel.hidden = true;
         setTerminalPanel(data.key, provider, null);
         alert("Cannot open session. " + error.message);
@@ -64,6 +80,7 @@ export function attachTerminal(termHost, expandBtn, expandPanel, doc, data){
       } finally {
         button.disabled = false;
       }
+      if (!panel.isConnected || expandPanel.hidden) return;
       panel.hidden = false;
       view.toggle.hidden = false;
       view.summaryToggle.hidden = false;
@@ -87,6 +104,7 @@ export function attachTerminal(termHost, expandBtn, expandPanel, doc, data){
         // Two workspaces can both hold a DATAFLINT-7652 and both sessions have
         // to stay alive at once, so the socket says which workspace it is for.
         workspace: state.workspaceSlug,
+        focus,
         onClose: () => {
           started = false;
           button.dataset.terminalStarted = "false";
@@ -96,15 +114,14 @@ export function attachTerminal(termHost, expandBtn, expandPanel, doc, data){
         }
       });
     }
-    button.addEventListener("click", () => {
-      const remembered = getTerminalPanel(data.key, provider);
-      panel.hidden = remembered && !started ? !remembered.visible : !panel.hidden;
+    button.addEventListener("click", event => {
       if (started){
-        setTerminalPanel(data.key, provider, {visible:!panel.hidden});
+        setTerminalPanel(data.key, provider, {visible:false});
+        detachEmbedded();
         return;
       }
-      setTerminalPanel(data.key, provider, {visible:!panel.hidden});
-      openEmbedded();
+      setTerminalPanel(data.key, provider, {visible:true});
+      openEmbedded({focus:event.isTrusted});
     });
     const stop = document.createElement("button");
     stop.type = "button";
@@ -129,13 +146,7 @@ export function attachTerminal(termHost, expandBtn, expandPanel, doc, data){
     biggerTab.textContent = "Open in bigger tab";
     biggerTab.addEventListener("click", () => {
       setTerminalPanel(data.key, provider, null);
-      if (started){
-        try { panel.disposeTicketTerminal?.(); } catch (e) { /* already gone */ }
-        started = false;
-        panel.hidden = true;
-        button.textContent = "Open " + (provider === "codex" ? "Codex" : "Claude");
-        releaseTerminal(panel);
-      }
+      detachEmbedded();
       const path = "/terminal/" + encodeURIComponent(data.key) + "/" + provider;
       const hash = state.workspaceSlug ? "#/w/" + encodeURIComponent(state.workspaceSlug) + path : "#" + path;
       const popup = window.open(location.origin + location.pathname + hash, "_blank");
@@ -143,8 +154,8 @@ export function attachTerminal(termHost, expandBtn, expandPanel, doc, data){
       const poll = setInterval(() => {
         if (!popup.closed) return;
         clearInterval(poll);
-        panel.hidden = false;
-        if (!started) openEmbedded();
+        setTerminalPanel(data.key, provider, {visible:true});
+        if (!started) openEmbedded({focus:false});
       }, 700);
     });
     controls.appendChild(biggerTab);
@@ -191,11 +202,12 @@ export function attachTerminal(termHost, expandBtn, expandPanel, doc, data){
       expandPanel.ticketCommentsView?.start();
       [...controls.querySelectorAll("button[data-terminal-provider]")].forEach(button => {
         if (button.dataset.terminalStarted === "true") return;
-        if (getTerminalPanel(data.key, button.dataset.terminalProvider)) button.click();
+        if (getTerminalPanel(data.key, button.dataset.terminalProvider)?.visible) button.click();
       });
     } else {
       expandPanel.changeRequestView?.stop();
       expandPanel.ticketCommentsView?.stop();
+      controls.querySelectorAll("button[data-terminal-provider]").forEach(button => button.detachEmbedded?.());
     }
     // On the Jira-style board, give the terminal-bearing column two grid
     // tracks while any ticket inside it is open. The ordinary click cannot be

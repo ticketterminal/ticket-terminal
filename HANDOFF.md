@@ -14,9 +14,12 @@ version.
 board, and can open a real `claude` or `codex` CLI terminal session per ticket —
 a genuine PTY process on this machine, not a sandbox or a transcript replay.
 Categories double as a searchable knowledge-base index (SKILL.md/CLAUDE.md/memory
-docs per category). There's also a shared "memory graph" (markdown notes under
-`~/.claude/projects/<cwd>/memory/`, the same convention Claude Code itself uses)
-and a cost/usage insights dashboard.
+docs per category). There's also a shared "memory graph" over the version-controlled
+memorystore repository. In the canonical local setup that Git checkout is mounted at
+`~/.claude/projects/<cwd>/memory/`, so Claude can consume it directly, but **the repository
+and its commit history are the source of truth**, not Claude/Codex session memory. The graph
+page also has a Git-history timeline and full-corpus search. There's a cost/usage insights
+dashboard as well.
 
 Single local user, `127.0.0.1`-only by default, no auth layer — the network
 boundary *is* the security boundary. Keep that framing in mind before adding
@@ -86,13 +89,14 @@ docs/          Static marketing page, deployed to Cloudflare Pages (unrelated to
 | `jira_sync.py` | Live Jira read/write adapter (see §6). |
 | `notion_sync.py` (65 KB, largest backend file) | Notion as a second ticket source — OAuth + internal-token auth, schema-role mapping, sprint/time-box discovery. |
 | `category_management.py` | Role presets, LLM-driven taxonomy review scans, write-ahead-logged category revisions. |
-| `memory_analysis.py` | Reads the memory markdown folder into a graph (see `MEMORY_FORMAT.md`); per-session memory-read counts for both Claude and Codex. |
+| `memory_analysis.py` | Reads the memorystore Git repository into a graph/timeline (see `MEMORY_FORMAT.md`), including commit dates, full-text search data and hub detection; also computes per-session memory-read counts. |
 | `agent_activity.py` | Parses durable Claude/Codex JSONL transcripts into normalized command, file, memory and skill events for the terminal activity trail. |
 | `manager_summary.py` | Produces a cached, architecture-level manager brief from bounded transcript evidence via a tool-less local Claude call. |
 | `change_requests.py` | Discovers GitHub PRs/GitLab MRs from Claude's structured `pr-link` records or structured Claude/Codex output, then normalizes and deduplicates them. |
 | `cost_analysis.py` | Thin wrapper around the external `codeburn` CLI for per-session cost. |
 | `spend_ledger.py` | Durable per-workspace history of what each *closed* terminal session cost. |
 | `workflow_insights.py` | Pure-Python cost/caching/memory rollups over the spend ledger — no LLM call. |
+| `workspace_agent.py` | Workspace-scoped Claude/Codex session IDs for the board-level, cross-ticket agent; deliberately separate from `db.json` tickets. |
 | `claude_cli.py` | The one place a tool-less, non-interactive `claude -p` classification call is built. |
 | `auto_categorize.py` | Guesses a new ticket's categories via `claude`; only called from `jira_sync.discover_new_tickets`. |
 | `content_tags.py` | Generates 1–3 content tags per ticket via `claude`, hash-gated so unchanged tickets aren't resent. |
@@ -135,12 +139,13 @@ non-module script loaded before `board.js` — see the callout below).
 | `terminal-page.js` | Full-page terminal view; calls the `window.openTicketTerminal` global. |
 | `workspaces.js` | Workspace routing, picker, switching, the Settings-page workspaces form. |
 | `detail-view.js` | One category's detail page (docs, Mermaid diagram, related memories). |
-| `memory-graph.js` | The memory corpus as a vis-network graph + editable panel. |
+| `memory-graph.js` | Searchable Graph/Timeline views over memorystore + editable panel; timeline supports all/7/30/90/180/custom-day windows, a calendar ruler, sticky linked hub objects, and tracker links parsed from each memory. |
 | `insights.js` | Cost/caching/memory dashboard over `GET /api/insights`. |
 | `diagram-utils.js` | Shared Mermaid plumbing for `detail-view.js` and `memory-graph.js`. |
 | `settings.js` (41 KB, largest frontend file) | The whole Settings page: categories, Jira/Notion connections, hidden assignees, memory dir, workspaces. |
 | `mascot.js` | Casey the stationmaster speech-bubble helper (`mascotSay`). |
 | `help.js` | Standalone Help popup, fixed `TIPS` array, uses `mascotSay`. |
+| `workspace-agent.js` | Expandable board-level Claude/Codex chat, explicit ticket-snapshot opt-in, live cost/memory stats, agent trail, and confirmed Jira/Notion ticket proposals. |
 | `demo-data.js` | Fixed illustrative tickets shown only when no tracker is configured and no real tickets exist (`isDemo: true`). |
 
 **Why `terminal.js` is a classic script, and why that comment in `index.html`
@@ -253,6 +258,9 @@ Other things worth knowing before touching this code:
 - A new Codex session gets an editable draft inserted once the composer footer
   appears in the PTY output (`terminal_draft.py`) — bracketed-paste bytes with no
   trailing newline, so **only the user can submit it**, never auto-submitted.
+- Programmatic workspace-agent actions (Create ticket / Send ticket set) queue while
+  the WebSocket or CLI is still starting, then flush after the normal opening prompt;
+  clicking immediately after Open Claude/Codex must not report a disconnected terminal.
 - `codex --no-daemon` and bridged-vs-local are genuinely different axes (don't
   conflate "running inside Docker" with "bridged" — both the container's own local
   codex and a real native non-Docker install take the identical local-spawn code
@@ -273,6 +281,9 @@ Other things worth knowing before touching this code:
   and a write-ahead `pendingCommit` used to recover from an interrupted write.
 - **`spend-ledger.json`**: `{entries: [...]}`, one row per *closed* terminal session
   (cost, tokens, cache stats, duration, close reason).
+- **`workspace-agent.json`**: board-level Claude/Codex session IDs, Codex marker,
+  and metadata about the last explicitly shared ticket snapshot. It is never a
+  synthetic row in `db.json`, so it cannot appear in filters or sync to a tracker.
 - **`settings.json`**: Jira creds, Notion connection (OAuth or internal token +
   schema role mapping), `memoryDir` override.
 - **`sessions/`**: raw PTY transcripts, `<KEY>.log` (Claude) / `<KEY>.codex.log`
@@ -416,3 +427,18 @@ terminal controls now also expose a Manager summary beside Agent trail. Its
 story-first view extracts the real request, rationale, implementation narrative,
 and outcome from the durable Claude/Codex conversation; structured transcript
 calls remain underneath as supporting flow, changed-object, and knowledge evidence.
+The board also has an expandable Workspace agent above the ticket views. It is a
+persistent, workspace-scoped Claude/Codex PTY for cross-ticket planning or work that
+precedes a ticket. Board ticket context is off by default and is only sent through
+the explicit checkbox/button. The agent can emit a structured ticket proposal, but
+creation in Jira or Notion always requires an in-browser confirmation when it comes from
+the agent's proactive proposal card. The permanent Create ticket action is fully owned by
+Ticket Terminal: it reads the durable transcript, synthesizes title/description through a
+separate safe-mode tool-less call (with a deterministic fallback), writes through the tracker
+API, and shows each stage on screen. It never types a prompt into the interactive terminal.
+After creation, the same provider session ID and live PTY registry entry move to the new
+ticket, then the browser switches to Workflow, expands the row, and reconnects the conversation.
+The created ticket carries a one-time provider-specific handoff context (key, title,
+description and tracker URL). On reconnect it is bracketed-pasted into the composer without
+submitting, so the user's first message teaches the existing conversation its new ticket
+identity without spending a separate agent turn; the context is consumed exactly once.

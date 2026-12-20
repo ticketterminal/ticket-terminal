@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Try one ticket · Ticket Terminal</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101c24; color: #e4eded; }
+    main { max-width: 720px; margin: 4rem auto; padding: 0 1.25rem; }
+    video { width: 100%; height: auto; border: 1px solid #38505d; border-radius: .5rem; }
+    a { color: #f5ba6a; }
+    .actions { display: flex; flex-wrap: wrap; gap: 1rem; margin: 1.5rem 0; }
+    .actions a, .actions button { padding: .6rem .9rem; border: 1px solid currentColor; border-radius: .35rem; }
+    .actions button { font: inherit; color: #101c24; background: #f5ba6a; cursor: pointer; }
+    #clone-command { display: block; width: 100%; box-sizing: border-box; padding: .6rem; font: inherit; }
+    #copy-status:empty { display: none; }
+    p { line-height: 1.55; }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="/">Ticket Terminal</a>
+    <h1>Try one ticket</h1>
+    <p>Keep the ticket, your local Claude Code or Codex session, and shared memory together. Start with the local board or connect Jira.</p>
+    <video src="/one-ticket/ticket-terminal-one-ticket-demo.mp4" poster="/one-ticket/ticket-terminal-one-ticket-poster.jpg" width="1440" height="900" controls playsinline preload="metadata" aria-label="Ticket Terminal demo"></video>
+    <label for="clone-command">Clone command</label>
+    <input id="clone-command" type="text" readonly spellcheck="false" value="git clone https://github.com/ticketterminal/ticket-terminal.git">
+    <div class="actions">
+      <button id="copy-clone" type="button" hidden>Copy clone command</button>
+      <a id="github-repo" href="https://github.com/ticketterminal/ticket-terminal#clone-and-run-locally">Clone and run locally</a>
+      <a id="demo" href="mailto:support@ticketterminal.dev?subject=Ticket%20Terminal%20demo%20request">Request a demo by email</a>
+      <a href="https://github.com/ticketterminal/ticket-terminal/discussions">GitHub Discussions</a>
+    </div>
+    <p id="copy-status" role="status"></p>
+    <p>Already tried it? <a id="install" href="mailto:support@ticketterminal.dev?subject=Ticket%20Terminal%20install%20report">Tell us how the install went by email</a>.</p>
+  </main>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const variants = new Map([
+      ['a_context', 'A'], ['b_cost', 'B'], ['c_jira', 'C'],
+      ['a_context_video', 'A video'], ['b_cost_video', 'B video'], ['c_jira_video', 'C video'],
+    ]);
+    const campaign = params.get('utm_campaign');
+    const content = params.get('utm_content');
+    const variant = campaign === 'one_ticket_abc' ? variants.get(content)
+      : campaign === 'one_ticket_retarget' && content === 'half_demo' ? '50% viewers'
+      : undefined;
+    const tag = variant ? ` [Reddit ${variant}]` : '';
+    const source = params.get('utm_source');
+
+    function recordEvent(endpoint) {
+      if (!variant || (source !== 'qa' && (source !== 'reddit' || params.get('utm_medium') !== 'paid_social'))) return;
+
+      const query = new URLSearchParams({ variant: content, source });
+      fetch(`/one-ticket/${endpoint}?${query}`, { method: 'POST', keepalive: true }).catch(() => {});
+    }
+
+    const githubRepo = document.getElementById('github-repo');
+    githubRepo.addEventListener('click', () => recordEvent('github-outbound'));
+    githubRepo.addEventListener('auxclick', (event) => {
+      if (event.button === 1) recordEvent('github-outbound');
+    });
+
+    const copyButton = document.getElementById('copy-clone');
+    const command = document.getElementById('clone-command');
+    const copyStatus = document.getElementById('copy-status');
+    copyButton.hidden = false;
+    copyButton.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(command.value);
+      } catch {
+        command.focus();
+        command.select();
+        copyStatus.textContent = 'Command selected. Use your device’s copy shortcut.';
+        return;
+      }
+
+      copyStatus.textContent = 'Clone command copied.';
+      recordEvent('clone-intent');
+    });
+
+    function setMailLink(id, subject, body) {
+      const link = document.getElementById(id);
+      const mailto = new URL(link.href);
+      mailto.searchParams.set('subject', subject + tag);
+      mailto.searchParams.set('body', body);
+      link.href = mailto.href.replace(/\+/g, '%20');
+    }
+
+    setMailLink('demo', 'Ticket Terminal demo request', 'Hi Ticket Terminal team, I’d like to see a demo. The workflow I have in mind is: ');
+    setMailLink('install', 'Ticket Terminal install report', 'Hi Ticket Terminal team, I tried installing Ticket Terminal. Here’s how far I got (app started / agent session opened / blocked): ');
+
+    if (document.prerendering) {
+      document.addEventListener('prerenderingchange', () => recordEvent('arrival'), { once: true });
+    } else {
+      recordEvent('arrival');
+    }
+  </script>
+</body>
+</html>

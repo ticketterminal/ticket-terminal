@@ -87,13 +87,68 @@ window.openTicketTerminal = function (container, ticketKey, promptText, opts) {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const workspaceParam = opts.workspace ? "&w=" + encodeURIComponent(opts.workspace) : "";
   const ws = new WebSocket(proto + "//" + location.host + "/ws/terminal/" + encodeURIComponent(ticketKey) + "?provider=" + encodeURIComponent(opts.provider || "claude") + workspaceParam);
+  const pendingInjectedInput = [];
+  let injectedInputReady = false;
+  let pendingTyping = "";
+  let lastSize = "";
+  let disposed = false;
+  let inputTimer;
+  let suspendTimer;
+  const suspendAfterMs = 30000;
+
+  function onVisibilityChange(){
+    clearTimeout(suspendTimer);
+    if (!document.hidden) return;
+    suspendTimer = setTimeout(() => {
+      if (disposed || !document.hidden || ws.readyState !== WebSocket.OPEN) return;
+      dispose();
+      // Route changes and collapsed panels can still cancel this pending resume.
+      const cancelResume = () => {
+        document.removeEventListener("visibilitychange", resume);
+        delete container.disposeTicketTerminal;
+      };
+      const resume = () => {
+        if (document.hidden) return;
+        cancelResume();
+        if (container.isConnected) {
+          window.openTicketTerminal(container, ticketKey, promptText, {...opts, focus:false});
+        }
+      };
+      container.disposeTicketTerminal = cancelResume;
+      document.addEventListener("visibilitychange", resume);
+    }, suspendAfterMs);
+  }
+
+  function sendSize(){
+    const size = term.rows + ":" + term.cols;
+    if (ws.readyState !== WebSocket.OPEN || size === lastSize) return;
+    ws.send(JSON.stringify({type:"resize", rows:term.rows, cols:term.cols}));
+    lastSize = size;
+  }
+
+  function flushPendingInput(){
+    if (ws.readyState !== WebSocket.OPEN) return;
+    while (pendingInjectedInput.length){
+      ws.send(JSON.stringify({type:"input", data:pendingInjectedInput.shift()}));
+    }
+  }
 
   ws.binaryType = "arraybuffer";
   ws.addEventListener("open", () => {
     ws.send(JSON.stringify({ type: "start", prompt: promptText }));
-    ws.send(JSON.stringify({ type: "resize", rows: term.rows, cols: term.cols }));
+    sendSize();
+    if (pendingTyping) ws.send(JSON.stringify({type:"input", data:pendingTyping}));
+    pendingTyping = "";
+    // A programmatic action can be clicked while the socket and CLI are still starting.
+    // Let the normal opening prompt reach the new provider session first, then deliver the
+    // queued action. Reconnects tolerate the small delay; new sessions need it so the PTY's
+    // startup redraw does not swallow or interleave the injected request.
+    inputTimer = setTimeout(() => { injectedInputReady = true; flushPendingInput(); }, 1800);
+    onVisibilityChange();
   });
   ws.addEventListener("message", (ev) => {
+    if (disposed) return;
+    if (document.hidden) onVisibilityChange();
     if (ev.data instanceof ArrayBuffer) {
       term.write(new Uint8Array(ev.data));
     } else {
@@ -101,22 +156,55 @@ window.openTicketTerminal = function (container, ticketKey, promptText, opts) {
     }
   });
   ws.addEventListener("close", () => {
+    if (disposed) return;
     term.write("\r\n\x1b[90m[session ended]\x1b[0m\r\n");
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    clearTimeout(suspendTimer);
+    clearTimeout(inputTimer);
+    pendingTyping = "";
+    pendingInjectedInput.length = 0;
     resizeObserver.disconnect();
     if (opts.onClose) opts.onClose();
   });
 
   term.onData((data) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "input", data }));
+    else if (ws.readyState === WebSocket.CONNECTING && pendingTyping.length + data.length <= 65536) pendingTyping += data;
   });
 
   const resizeObserver = new ResizeObserver(() => {
-    if (!container.getClientRects().length) return;
+    if (disposed || !container.getClientRects().length) return;
     fitAddon.fit();
-    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "resize", rows: term.rows, cols: term.cols }));
+    sendSize();
   });
   resizeObserver.observe(container);
 
-  container.disposeTicketTerminal = () => { resizeObserver.disconnect(); ws.close(); term.dispose(); };
-  term.focus();
+  // Board-level chats can explicitly inject a freshly opted-in ticket snapshot after the
+  // session is already running. Keep this narrow: callers supply the text and decide whether
+  // to submit it; ordinary board data is never sent merely because the terminal is open.
+  container.sendTicketTerminalText = (text, submit) => {
+    const data = String(text || "") + (submit ? "\r" : "");
+    if (ws.readyState === WebSocket.OPEN && injectedInputReady) ws.send(JSON.stringify({type:"input", data}));
+    else if (ws.readyState === WebSocket.OPEN || ws.readyState === 0) pendingInjectedInput.push(data);
+    else return false;
+    return true;
+  };
+  function dispose(){
+    if (disposed) return;
+    disposed = true;
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    clearTimeout(suspendTimer);
+    clearTimeout(inputTimer);
+    resizeObserver.disconnect();
+    pendingTyping = "";
+    pendingInjectedInput.length = 0;
+    delete container.sendTicketTerminalText;
+    delete container.disposeTicketTerminal;
+    ws.close();
+    term.dispose();
+    container.replaceChildren();
+  }
+  container.disposeTicketTerminal = dispose;
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  if (opts.focus !== false) term.focus();
 };

@@ -6,14 +6,14 @@
 import { state } from "./state.js";
 import { apiJson, localDb } from "./api.js";
 import { reloadBoard } from "./polling.js";
-import { renderTickets } from "./lanes.js";
 import { wireFiltersUI } from "./filters.js";
 import { wirePeopleUI } from "./people.js";
-import { wireRouterUI, renderRoute } from "./router.js";
+import { wireRouterUI, renderRoute } from "./router.js?v=memory-layout-2";
 import { wireCategoryControls } from "./lanes.js";
 import { wireSettingsUI } from "./settings.js";
 import { initWorkspaceFromRoute, loadWorkspaces, loadWorkspaceBoard, wireWorkspaceUI, activeWorkspaceSlug, syncIfStale } from "./workspaces.js";
 import { initHelp } from "./help.js";
+import { initWorkspaceAgent } from "./workspace-agent.js?v=workspace-agent-7";
 
 // Before anything fetches: a `#/w/<slug>/…` deep link has to be reflected in
 // state.workspaceSlug (and so in every `?w=`) from the very first request on.
@@ -26,6 +26,7 @@ wireSettingsUI();
 wireCategoryControls();
 wireWorkspaceUI();
 initHelp();
+initWorkspaceAgent();
 
 const jiraScanHelp = document.querySelector("#ticketsSection .sectionhelp");
 jiraScanHelp.addEventListener("click", (event) => {
@@ -92,16 +93,6 @@ async function init(){
   // board is already on screen.
   if (state.workspaceSlug) syncIfStale(activeWorkspaceSlug());
 
-  // applyScrollCap measures real rendered row heights to cap long lists —
-  // deliberately, since row height varies (tags/epic boxes/etc). But if that
-  // first measurement happens before the custom webfonts finish loading, it
-  // locks in a too-small height from fallback-font metrics, which then looks
-  // "cut off" until something re-renders (e.g. the next 60s poll) and
-  // measures again correctly. Force one corrective re-render right after
-  // fonts actually finish, so it's not left to chance/timing.
-  if (document.fonts && document.fonts.ready){
-    document.fonts.ready.then(() => { renderTickets(state.lastTicketDocs, state.lastDbRef); });
-  }
 }
 
 init();
