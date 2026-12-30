@@ -177,6 +177,7 @@ class WorkspaceAgentTests(unittest.TestCase):
         self.assertIn(b"ENG-11: Aware session", payload)
         self.assertNotIn(b"\x1b[201~\r", payload, "handoff context must wait for the user's first submission")
 
+    @patch.dict(main.os.environ, {"WMP_CLAUDE_CHROME": "1"})
     def test_saved_session_reopens_and_promotes_independently_of_a_new_chat(self):
         workspace_agent.update({"claudeSessionId": "legacy"})
         first = main.new_workspace_agent_session({"provider": "claude"})["session"]["key"]
@@ -193,7 +194,7 @@ class WorkspaceAgentTests(unittest.TestCase):
              patch.object(main, "_claude_session_exists", return_value=True), \
              patch.object(main, "_spawn_agent", return_value=(99, proc)) as spawn:
             asyncio.run(main.terminal_ws(Socket(), first, "claude"))
-        self.assertEqual(spawn.call_args.args[0], ["claude", "--resume", "old-chat"])
+        self.assertEqual(spawn.call_args.args[0], ["claude", "--chrome", "--resume", "old-chat"])
         tracker = MagicMock()
         tracker.create_ticket.return_value = {"key": "ENG-12", "summary": "Old chat", "source": "jira"}
         payload = {"source": "jira", "summary": "Old chat", "provider": "claude",

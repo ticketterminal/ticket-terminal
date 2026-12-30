@@ -17,6 +17,11 @@ Object.assign(globalThis,{
     implementation:'The service role policy template gains permission for the send-stock-reminders function.',
     rollout:'Promote through dev, staging, and production after the dev plan is clean.',
     status:'The code is ready, but deployment waits for the prerequisite IaC change to merge.',
+    diagram:{
+      architecture:[{source:'Inventory',label:'runs in',target:'Kubernetes'}],
+      flow:[{source:'Inventory',label:'invokes',target:'Reminder function'}],
+      terraform:[{source:'Inventory module',label:'manages',target:'Service role'}],
+    },
   }}) : ({ok:true,events:[],summary:{
     headline:'Work recorded toward “Add comments”.',why:'Make ticket discussion visible.',
     facts:['Changed 2 named objects'],
@@ -68,6 +73,13 @@ assert.equal(calls.filter(url=>url.startsWith('/api/manager-summary/')).length,1
 assert(calls.includes('/api/manager-summary/OPS-1?provider=codex&w=ticket-terminal'),'manager synthesis retains workspace isolation');
 assert.deepEqual([...view.summaryFeed.querySelectorAll('.managerstory-section .managersummary-label')].map(node=>node.textContent),['The request','Architecture and scope','Why this approach','What changes where','Rollout and safety','Current state']);
 assert.equal(view.summaryFeed.querySelectorAll('.managerstory-section p')[1].textContent,'The demo-inventory service runs in Kubernetes and receives AWS permissions through a Terraform IAM module.','the summary leads with architecture rather than an action grocery list');
+const diagram = view.summaryFeed.querySelector('.managerdiagram-panel');
+assert.deepEqual([...diagram.querySelectorAll('.managerdiagram-node')].map(node=>node.textContent),['Inventory','Kubernetes']);
+view.summaryFeed.querySelector('button[data-view="flow"]').click();
+assert.equal(diagram.querySelector('.managerdiagram-edge').textContent,'invokes→');
+view.summaryFeed.querySelector('button[data-view="terraform"]').click();
+assert.deepEqual([...diagram.querySelectorAll('.managerdiagram-node')].map(node=>node.textContent),['Inventory module','Service role']);
+assert.equal(calls.filter(url=>url.startsWith('/api/manager-summary/')).length,1,'diagram tabs reuse the cached brief');
 assert.equal(view.summaryFeed.querySelectorAll('.managerflow-node').length,2,'the manager view retains a collapsed graphical evidence flow');
 assert.equal(view.summaryFeed.querySelector('.managersummary-evidence').hasAttribute('open'),false,'supporting action evidence is collapsed at a glance');
 await view.refresh();

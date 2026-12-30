@@ -110,7 +110,63 @@ export function summarizeManager(events, ticket={}){
   };
 }
 
+const DIAGRAM_VIEWS = [
+  ["architecture", "Architecture", "No verified hosting or storage relationships."],
+  ["flow", "Flow", "No runtime connections were recorded."],
+  ["terraform", "Terraform", "No Terraform ownership was recorded."],
+  ["rollout", "Rollout", "No deployment path was recorded."],
+];
+
+function renderManagerDiagram(host, diagram){
+  const section = el("section", "managerdiagram");
+  section.setAttribute("aria-label", "System diagram");
+  const views = DIAGRAM_VIEWS.filter(([key]) => key !== "rollout" || diagram[key]?.length);
+  const controls = el("div", "managerdiagram-controls");
+  controls.setAttribute("role", "group");
+  controls.setAttribute("aria-label", "Diagram view");
+  const panel = el("div", "managerdiagram-panel");
+  panel.setAttribute("aria-live", "polite");
+
+  function select(view){
+    const [key, title, empty] = view;
+    host.dataset.diagramView = key;
+    for (const button of controls.children){
+      button.setAttribute("aria-pressed", String(button.dataset.view === key));
+    }
+    panel.replaceChildren();
+    panel.setAttribute("aria-label", title);
+    const connections = diagram[key];
+    if (!connections?.length){
+      panel.appendChild(el("p", "managersummary-empty", empty));
+      return;
+    }
+    for (const {source, label, target} of connections){
+      const row = el("div", "managerdiagram-row");
+      const arrow = el("span", "managerdiagram-arrow", "→");
+      arrow.setAttribute("aria-hidden", "true");
+      const edge = el("span", "managerdiagram-edge", label);
+      edge.appendChild(arrow);
+      row.append(el("strong", "managerdiagram-node", source), edge, el("strong", "managerdiagram-node", target));
+      panel.appendChild(row);
+    }
+  }
+
+  for (const view of views){
+    const [key, title] = view;
+    const button = el("button", "refreshbtn", title);
+    button.type = "button";
+    button.dataset.view = key;
+    button.addEventListener("click", () => select(view));
+    controls.appendChild(button);
+  }
+  section.append(controls, panel);
+  select(views.find(([key]) => key === host.dataset.diagramView)
+    || views.find(([key]) => diagram[key]?.length) || views[0]);
+  return section;
+}
+
 export function renderManagerSummary(host, summary){
+  const focusedView = host.contains(document.activeElement) ? document.activeElement.dataset.view : null;
   host.replaceChildren();
   summary = summary || {};
   const wrap = el("div", "managersummary");
@@ -151,6 +207,9 @@ export function renderManagerSummary(host, summary){
     section.appendChild(el("p", null, copy));
     narrative.appendChild(section);
   });
+  if (brief){
+    wrap.appendChild(renderManagerDiagram(host, brief.diagram || {}));
+  }
   wrap.appendChild(narrative);
 
   const evidence = document.createElement("details");
@@ -208,6 +267,10 @@ export function renderManagerSummary(host, summary){
   wrap.appendChild(evidence);
 
   host.appendChild(wrap);
+  if (focusedView){
+    [...host.querySelectorAll(".managerdiagram-controls button")]
+      .find(button => button.dataset.view === focusedView)?.focus({preventScroll:true});
+  }
 }
 
 export function createAgentTrailView(key, provider, ticket={}){

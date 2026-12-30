@@ -3,7 +3,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch, MagicMock, call
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'server'))
 import main
 from workspace_fixture import TempWorkspaces
@@ -97,6 +97,16 @@ class ProviderTests(unittest.TestCase):
             launch.assert_not_called()
             self.assertIs(main.running_processes[self.process_key('TEST-1', 'codex')]['proc'], existing)
 
+    @patch.dict(main.os.environ, {"WMP_CLAUDE_CHROME": "1"})
+    def test_chrome_for_new_and_resumed_claude_terminals(self):
+        command, _ = self.launch({}, 'claude')
+        self.assertEqual(command[:-1], ['claude', '--chrome', '--session-id'])
+        main.running_processes.clear()
+        with patch.object(main, '_claude_session_exists', return_value=True):
+            command, _ = self.launch({'claudeSessionId': 'saved-id'}, 'claude')
+        self.assertEqual(command, ['claude', '--chrome', '--resume', 'saved-id'])
+
+    @patch.dict(main.os.environ, {"WMP_CLAUDE_CHROME": "0"})
     def test_claude_preserved(self):
         with patch.object(main, '_claude_session_exists', return_value=True):
             command, _ = self.launch({'claudeSessionId':'claude-id'}, 'claude')
@@ -177,6 +187,18 @@ class ProviderTests(unittest.TestCase):
             asyncio.run(main.terminal_ws(ResizeThenDisconnectSocket(40, 120), 'TEST-1', 'codex'))
         # Once for the initial open (30, 100), once for the live resize message.
         set_winsize.assert_called_with(100, 40, 120)
+
+    def test_reconnect_redraw_uses_browser_size_without_restarting_agent(self):
+        ticket = {'codexSessionId': 'saved-id'}
+        self.launch(ticket, 'codex')
+        entry = main.running_processes[self.process_key('TEST-1', 'codex')]
+        entry['resize'] = MagicMock()
+        with patch.object(main.db, 'read', return_value={'jiraTickets': {'TEST-1': ticket}}), \
+             patch.object(main, '_resolve_agent', return_value=('codex', False)), \
+             patch.object(main, '_spawn_agent') as spawn:
+            asyncio.run(main.terminal_ws(ResizeThenDisconnectSocket(40, 120), 'TEST-1', 'codex'))
+        spawn.assert_not_called()
+        self.assertEqual(entry['resize'].call_args_list, [call(41, 120), call(40, 120)])
 
     def test_submitting_a_prompt_arms_activity_but_opening_alone_does_not(self):
         self.launch({'codexSessionId': 'saved-id'}, 'codex')

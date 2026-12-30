@@ -2129,7 +2129,10 @@ async def terminal_ws(websocket: WebSocket, key: str, provider: str = "claude"):
                     is_new_session = True
                     session_id = str(uuid.uuid4())
                     update_session({"claudeSessionId": session_id})
-                agent_cmd = ["claude", "--session-id", session_id] if is_new_session else ["claude", "--resume", session_id]
+                agent_cmd = ["claude"]
+                if os.environ.get("WMP_CLAUDE_CHROME") == "1":
+                    agent_cmd.append("--chrome")
+                agent_cmd.extend(["--session-id" if is_new_session else "--resume", session_id])
             elif session_id:
                 # --no-daemon: see _codex_supports_no_daemon's docstring. Never needed
                 # when bridged (that codex runs on a real host OS with a real `ps`);
@@ -2184,29 +2187,19 @@ async def terminal_ws(websocket: WebSocket, key: str, provider: str = "claude"):
 
     if is_reconnect:
         try:
-            await websocket.send_bytes(b"[Reconnected to background session]\n")
+            await websocket.send_text("[Reconnected to background session]\r\n")
         except Exception:
             pass
-        # The previous connection's reader already consumed whatever Claude last
-        # wrote to the PTY — those bytes are gone from the kernel buffer, so there's
-        # nothing left to read until Claude produces something new. The TUI won't
-        # repaint on its own; it only redraws on SIGWINCH. The browser always sends
-        # its real terminal size right after connecting (see terminal.js), but if
-        # that size happens to match what's already set, the kernel skips the
-        # signal. Nudge the size to something different first so that follow-up
-        # resize is guaranteed to differ and trigger a real repaint of the current
-        # screen — not a replay of history, just what's on screen right now.
-        try:
-            if resize:
-                resize(1, 1)
-        except Exception:
-            pass
+    redraw_on_resize = is_reconnect
 
     try:
         while True:
             msg = await websocket.receive()
             if msg.get("type") == "websocket.disconnect":
                 break
+            with processes_lock:
+                if running_processes.get(process_key, {}).get("ws") is not websocket:
+                    break
             text = msg.get("text")
             if text is None:
                 continue
@@ -2243,7 +2236,20 @@ async def terminal_ws(websocket: WebSocket, key: str, provider: str = "claude"):
                     pass
             elif kind == "resize":
                 if resize:
-                    resize(payload.get("rows", 30), payload.get("cols", 100))
+                    rows = payload.get("rows", 30)
+                    cols = payload.get("cols", 100)
+                    if not (type(rows) is int and type(cols) is int and 2 <= rows <= 65534 and 2 <= cols <= 65534):
+                        continue
+                    if redraw_on_resize or payload.get("redraw") is True:
+                        # Give the CLI time to observe a changed size before restoring
+                        # the real dimensions. Back-to-back SIGWINCH can be coalesced.
+                        resize(rows + 1, cols)
+                        await asyncio.sleep(0.05)
+                        with processes_lock:
+                            if running_processes.get(process_key, {}).get("ws") is not websocket:
+                                break
+                        redraw_on_resize = False
+                    resize(rows, cols)
     except WebSocketDisconnect:
         pass
     finally:
