@@ -166,11 +166,14 @@ class AgentActivityParserTests(unittest.TestCase):
 
     def test_manager_summary_parses_the_six_part_brief(self):
         brief = {field: field + " text" for field in manager_summary.FIELDS}
-        completed = type("Completed", (), {"returncode": 0, "stdout": json.dumps({"result": json.dumps(brief)}), "stderr": ""})()
+        connection = {"source": "Inventory module", "label": "manages", "target": "Service role"}
+        raw = {**brief, "diagram": {"terraform": [connection, connection, {"source": "Incomplete"}],
+                                    "flow": "malformed", "unknown": [connection]}}
+        completed = type("Completed", (), {"returncode": 0, "stdout": json.dumps({"result": json.dumps(raw)}), "stderr": ""})()
         with patch.object(manager_summary.claude_cli, "executable", return_value="/bin/claude"), \
              patch.object(manager_summary.subprocess, "run", return_value=completed):
             result = manager_summary.generate({"key": "DEMO-106"}, {"conversation": []}, [])
-        self.assertEqual(result, brief)
+        self.assertEqual(result, {**brief, "diagram": {"terraform": [connection]}})
 
     def test_reader_bounds_work_to_the_transcript_tail_and_caches_it(self):
         old = {"message": {"content": [{"type": "tool_use", "id": "old", "name": "Bash", "input": {"command": "old command"}}]}}

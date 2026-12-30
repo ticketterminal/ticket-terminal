@@ -83,6 +83,15 @@ window.openTicketTerminal = function (container, ticketKey, promptText, opts) {
   term.open(container);
   installTerminalCopy(term, container);
   fitAddon.fit();
+  const reconnect = document.createElement("button");
+  reconnect.type = "button";
+  reconnect.className = "terminal-copy-button";
+  reconnect.textContent = "Reconnect terminal";
+  reconnect.hidden = true;
+  reconnect.addEventListener("click", () => {
+    window.openTicketTerminal(container, ticketKey, promptText, {...opts, focus:true});
+  });
+  container.appendChild(reconnect);
 
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const workspaceParam = opts.workspace ? "&w=" + encodeURIComponent(opts.workspace) : "";
@@ -94,6 +103,7 @@ window.openTicketTerminal = function (container, ticketKey, promptText, opts) {
   let disposed = false;
   let inputTimer;
   let suspendTimer;
+  let redrawTimer;
   const suspendAfterMs = 30000;
 
   function onVisibilityChange(){
@@ -101,6 +111,7 @@ window.openTicketTerminal = function (container, ticketKey, promptText, opts) {
     if (!document.hidden) return;
     suspendTimer = setTimeout(() => {
       if (disposed || !document.hidden || ws.readyState !== WebSocket.OPEN) return;
+      const restoreFocus = Boolean(term.textarea && document.activeElement === term.textarea);
       dispose();
       // Route changes and collapsed panels can still cancel this pending resume.
       const cancelResume = () => {
@@ -111,7 +122,8 @@ window.openTicketTerminal = function (container, ticketKey, promptText, opts) {
         if (document.hidden) return;
         cancelResume();
         if (container.isConnected) {
-          window.openTicketTerminal(container, ticketKey, promptText, {...opts, focus:false});
+          const canFocus = restoreFocus && document.activeElement === document.body;
+          window.openTicketTerminal(container, ticketKey, promptText, {...opts, focus:canFocus});
         }
       };
       container.disposeTicketTerminal = cancelResume;
@@ -119,10 +131,12 @@ window.openTicketTerminal = function (container, ticketKey, promptText, opts) {
     }, suspendAfterMs);
   }
 
-  function sendSize(){
+  function sendSize(redraw = false){
+    if (ws.readyState !== WebSocket.OPEN || !container.getClientRects().length) return;
+    fitAddon.fit();
     const size = term.rows + ":" + term.cols;
-    if (ws.readyState !== WebSocket.OPEN || size === lastSize) return;
-    ws.send(JSON.stringify({type:"resize", rows:term.rows, cols:term.cols}));
+    if (!redraw && size === lastSize) return;
+    ws.send(JSON.stringify({type:"resize", rows:term.rows, cols:term.cols, ...(redraw ? {redraw:true} : {})}));
     lastSize = size;
   }
 
@@ -150,9 +164,19 @@ window.openTicketTerminal = function (container, ticketKey, promptText, opts) {
     if (disposed) return;
     if (document.hidden) onVisibilityChange();
     if (ev.data instanceof ArrayBuffer) {
+      clearTimeout(redrawTimer);
+      reconnect.hidden = true;
       term.write(new Uint8Array(ev.data));
     } else {
       term.write(ev.data);
+      if (ev.data === "[Reconnected to background session]\r\n"){
+        // Some CLIs miss the first resize after a tab wakes. Retry once without
+        // sending keystrokes or replacing the agent process.
+        redrawTimer = setTimeout(() => {
+          sendSize(true);
+          redrawTimer = setTimeout(() => { reconnect.hidden = false; }, 2000);
+        }, 1000);
+      }
     }
   });
   ws.addEventListener("close", () => {
@@ -161,6 +185,7 @@ window.openTicketTerminal = function (container, ticketKey, promptText, opts) {
     document.removeEventListener("visibilitychange", onVisibilityChange);
     clearTimeout(suspendTimer);
     clearTimeout(inputTimer);
+    clearTimeout(redrawTimer);
     pendingTyping = "";
     pendingInjectedInput.length = 0;
     resizeObserver.disconnect();
@@ -173,9 +198,7 @@ window.openTicketTerminal = function (container, ticketKey, promptText, opts) {
   });
 
   const resizeObserver = new ResizeObserver(() => {
-    if (disposed || !container.getClientRects().length) return;
-    fitAddon.fit();
-    sendSize();
+    if (!disposed) sendSize();
   });
   resizeObserver.observe(container);
 
@@ -195,6 +218,7 @@ window.openTicketTerminal = function (container, ticketKey, promptText, opts) {
     document.removeEventListener("visibilitychange", onVisibilityChange);
     clearTimeout(suspendTimer);
     clearTimeout(inputTimer);
+    clearTimeout(redrawTimer);
     resizeObserver.disconnect();
     pendingTyping = "";
     pendingInjectedInput.length = 0;

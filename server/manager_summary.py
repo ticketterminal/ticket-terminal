@@ -15,8 +15,9 @@ from typing import Any
 import claude_cli
 
 TIMEOUT_SECONDS = 120
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 FIELDS = ("requestedChange", "architecture", "rationale", "implementation", "rollout", "status")
+DIAGRAM_VIEWS = ("architecture", "flow", "terraform", "rollout")
 
 
 def _prompt(ticket: dict, evidence: dict, events: list[dict]) -> str:
@@ -55,8 +56,17 @@ def _prompt(ticket: dict, evidence: dict, events: list[dict]) -> str:
         "and which IaC/application boundary owns it; rationale only for the design decision; implementation "
         "only for the module/template/resource behavior being changed (name the module or template when known); "
         "rollout only for environment order and safety gates; and status only for the present result or material "
-        "blocker. Never put validation tools, git mechanics, or delivery metadata in implementation. Return ONLY a JSON object with exactly "
-        "these string fields: requestedChange, architecture, rationale, implementation, rollout, status.\n"
+        "blocker. Never put validation tools, git mechanics, or delivery metadata in implementation. Return ONLY a JSON object with "
+        "these string fields: requestedChange, architecture, rationale, implementation, rollout, status. "
+        "Also include a diagram object with four arrays: architecture, flow, terraform, rollout. "
+        "Each array may have up to five connections, each an object with three short strings: source, "
+        "label, target. Use source and target for named components, platforms, resources, or environments, "
+        "and label for the relationship. In architecture show what runs or is stored where. In flow show "
+        "the direction of runtime data or requests, in sequence where supported. In terraform show which "
+        "module, template, or stack manages what and the relevant ownership or change. In rollout show "
+        "the deployment path and any known gates. Identify proposed changes as proposed. Use an empty "
+        "array where evidence does not support a connection. Never infer a dependency, ownership, "
+        "environment, or direction from names alone.\n"
         + json.dumps(payload, ensure_ascii=False)
     )
 
@@ -88,4 +98,20 @@ def generate(ticket: dict, evidence: dict, events: list[dict]) -> dict:
     brief = {field: _clean(raw.get(field)) for field in FIELDS}
     if not brief["requestedChange"] or not any(brief[field] for field in FIELDS[1:]):
         raise RuntimeError("Claude returned an incomplete manager summary.")
+    diagram = raw.get("diagram")
+    if isinstance(diagram, dict):
+        brief["diagram"] = {}
+        for view in DIAGRAM_VIEWS:
+            rows = diagram.get(view)
+            if not isinstance(rows, list):
+                continue
+            connections = []
+            for row in rows[:5]:
+                if not isinstance(row, dict):
+                    continue
+                connection = {key: _clean(row.get(key))[:120] for key in ("source", "label", "target")}
+                if all(connection.values()) and connection not in connections:
+                    connections.append(connection)
+            if connections:
+                brief["diagram"][view] = connections
     return brief

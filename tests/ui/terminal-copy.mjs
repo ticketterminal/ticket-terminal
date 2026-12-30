@@ -31,6 +31,7 @@ class FakeWebSocket {
   close(){}
 }
 class FakeResizeObserver { observe(){} disconnect(){} }
+window.HTMLElement.prototype.getClientRects = () => [{}];
 
 Object.assign(globalThis,{
   window,document,
@@ -105,6 +106,18 @@ document.hidden=false;
 document.dispatchEvent(new window.Event('visibilitychange'));
 assert.notEqual(FakeWebSocket.latest,backgroundSocket,'returning reconnects to the session');
 assert.equal(FakeTerminal.latest.focused,undefined,'the reconnect preserves keyboard focus');
+const resumedSocket=FakeWebSocket.latest;
+resumedSocket.open();
+let redraw;
+globalThis.setTimeout=(callback, delay) => {
+  assert.equal(delay,1000);
+  redraw=callback;
+};
+resumedSocket.listeners.message({data:'[Reconnected to background session]\r\n'});
+globalThis.setTimeout=realSetTimeout;
+redraw();
+assert.deepEqual(resumedSocket.sent.at(-1),{type:'resize',rows:24,cols:80,redraw:true},
+  'a quiet reconnect requests a fresh redraw without sending input');
 backgroundHost.disposeTicketTerminal();
 host.disposeTicketTerminal();
 
